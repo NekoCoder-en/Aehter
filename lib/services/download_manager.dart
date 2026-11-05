@@ -111,18 +111,17 @@ class DownloadManager extends ChangeNotifier {
         if (path != null) {
           task.isCompleted = true;
           task.progress = 1.0;
+          notifyListeners();
 
           if (!task.isVideo) {
-            // Actualizar la lista de música del AudioManager
-            try {
-              await AudioManager().loadSongs();
-              // Wait for Android MediaStore to index the file
-              Future.delayed(const Duration(seconds: 3), () {
-                AudioManager().loadSongs();
-              });
-            } catch (e) {
-              print("Error reloading songs: $e");
-            }
+            // Actualizar la lista de música del AudioManager sin esperar: con
+            // bibliotecas grandes loadSongs() tarda y la descarga se veía
+            // trabada en 100% hasta que terminaba.
+            AudioManager().loadSongs().catchError((e) => print("Error reloading songs: $e"));
+            // Wait for Android MediaStore to index the file
+            Future.delayed(const Duration(seconds: 3), () {
+              AudioManager().loadSongs();
+            });
           }
 
           // Auto-remove from queue after a short delay. Compara por identidad

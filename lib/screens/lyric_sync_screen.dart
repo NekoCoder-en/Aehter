@@ -169,7 +169,7 @@ class _LyricSyncScreenState extends State<LyricSyncScreen> {
               style: const TextStyle(color: Colors.white, fontSize: 16),
               decoration: InputDecoration(
                 hintText: "Pega aquí la letra completa de la canción...\n\nCada renglón o salto de línea será un momento separado en el karaoke.",
-                hintStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
+                hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
                 filled: true,
                 fillColor: Colors.grey.shade900,
                 border: OutlineInputBorder(
@@ -272,7 +272,7 @@ class _LyricSyncScreenState extends State<LyricSyncScreen> {
             color: Colors.black,
             boxShadow: [
               BoxShadow(
-                color: AppColors.accent.withOpacity(0.2),
+                color: AppColors.accent.withValues(alpha: 0.2),
                 blurRadius: 20,
                 spreadRadius: 5,
               )

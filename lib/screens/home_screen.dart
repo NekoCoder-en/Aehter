@@ -7,6 +7,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../services/audio_manager.dart';
+import '../services/cover_backup_service.dart';
 import '../services/download_manager.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/app_toast.dart';
@@ -14,6 +15,7 @@ import '../theme/app_colors.dart';
 
 import 'explore_screen.dart';
 import 'library_screen.dart';
+import '../widgets/alphabet_sidebar.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -26,6 +28,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   bool _hasPermission = false;
   int _selectedIndex = 0;
   String _searchQuery = '';
+  String? _selectedFolder;
+  final ScrollController _scrollController = ScrollController();
   late final AnimationController _syncIconController;
 
   @override
@@ -38,10 +42,16 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   void dispose() {
     _syncIconController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
   Future<void> _checkPermissions() async {
+    // Explicitly check and request notification permission for Android 13+ media notification controls
+    if (await Permission.notification.isDenied) {
+      await Permission.notification.request();
+    }
+
     PermissionStatus audioStatus = await Permission.audio.status;
     PermissionStatus storageStatus = await Permission.storage.status;
 
@@ -72,13 +82,55 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   Widget _buildHomeContent(AudioManager audioManager) {
-    final filteredSongs = audioManager.songs.where((song) {
+    // La sincronización de portadas también arranca sola en la primera apertura.
+    if (audioManager.isSyncingCovers && !_syncIconController.isAnimating) {
+      _syncIconController.repeat();
+    } else if (!audioManager.isSyncingCovers && _syncIconController.isAnimating) {
+      _syncIconController.stop();
+    }
+
+    // 1. Filtrar por carpeta si hay una seleccionada
+    final folderFilteredSongs = audioManager.songs.where((song) {
+      if (_selectedFolder != null) {
+        final parts = song.data.split('/');
+        final folderName = parts.length > 1 ? parts[parts.length - 2] : 'Otras';
+        if (folderName != _selectedFolder) return false;
+      }
+      return true;
+    }).toList();
+
+    // 2. Filtrar por texto de búsqueda
+    final filteredSongs = folderFilteredSongs.where((song) {
       if (_searchQuery.isEmpty) return true;
       final metadata = audioManager.simulatedMetadata[song.data];
       final title = (metadata != null ? metadata['title'] : song.title)?.toString().toLowerCase() ?? "";
       final artist = (metadata != null ? metadata['artist'] : (song.artist ?? "Desconocido")).toString().toLowerCase();
       return title.contains(_searchQuery.toLowerCase()) || artist.contains(_searchQuery.toLowerCase());
     }).toList();
+
+    // 3. Ordenar alfabéticamente por título si no hay búsqueda activa
+    if (_searchQuery.isEmpty) {
+      filteredSongs.sort((a, b) {
+        final metaA = audioManager.simulatedMetadata[a.data];
+        final titleA = (metaA != null ? metaA['title'] : a.title)?.toString() ?? '';
+        final metaB = audioManager.simulatedMetadata[b.data];
+        final titleB = (metaB != null ? metaB['title'] : b.title)?.toString() ?? '';
+        return titleA.toLowerCase().compareTo(titleB.toLowerCase());
+      });
+    }
+
+    // 4. Mapear primer índice para el scroll alfabético
+    final Map<String, int> letterIndices = {};
+    for (int i = 0; i < filteredSongs.length; i++) {
+      final meta = audioManager.simulatedMetadata[filteredSongs[i].data];
+      final title = (meta != null ? meta['title'] : filteredSongs[i].title)?.toString().trim() ?? '';
+      if (title.isEmpty) continue;
+      String firstChar = title[0].toUpperCase();
+      if (!RegExp(r'^[A-Z]$').hasMatch(firstChar)) {
+        firstChar = '#';
+      }
+      letterIndices.putIfAbsent(firstChar, () => i);
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -100,12 +152,24 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   onSelected: (value) {
                     if (value == 'update_covers') {
                       _updateCovers(context, audioManager);
+                    } else if (value == 'backup_covers') {
+                      _backupCovers(context, audioManager);
+                    } else if (value == 'restore_covers') {
+                      _restoreCovers(context, audioManager);
                     }
                   },
                   itemBuilder: (context) => [
                     const PopupMenuItem(
                       value: 'update_covers',
                       child: Text('Actualizar portadas', style: TextStyle(color: Colors.white)),
+                    ),
+                    const PopupMenuItem(
+                      value: 'backup_covers',
+                      child: Text('Respaldar portadas', style: TextStyle(color: Colors.white)),
+                    ),
+                    const PopupMenuItem(
+                      value: 'restore_covers',
+                      child: Text('Restaurar respaldo', style: TextStyle(color: Colors.white)),
                     ),
                   ],
                 ),
@@ -137,30 +201,79 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                          child: TextField(
-                            style: const TextStyle(color: Colors.white),
-                            decoration: InputDecoration(
-                              hintText: 'Buscar canciones o artistas...',
-                              hintStyle: TextStyle(color: Colors.grey.shade600),
-                              prefixIcon: Icon(Icons.search, color: Colors.grey.shade400),
-                              filled: true,
-                              fillColor: Colors.grey.shade900,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8.0),
-                                borderSide: BorderSide.none,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      style: const TextStyle(color: Colors.white),
+                                      decoration: InputDecoration(
+                                        hintText: 'Buscar canciones o artistas...',
+                                        hintStyle: TextStyle(color: Colors.grey.shade600),
+                                        prefixIcon: Icon(Icons.search, color: Colors.grey.shade400),
+                                        filled: true,
+                                        fillColor: Colors.grey.shade900,
+                                        contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(8.0),
+                                          borderSide: BorderSide.none,
+                                        ),
+                                      ),
+                                      onChanged: (value) => setState(() => _searchQuery = value),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    height: 48,
+                                    width: 48,
+                                    decoration: BoxDecoration(
+                                      color: _selectedFolder != null ? AppColors.primary.withValues(alpha: 0.15) : Colors.grey.shade900,
+                                      borderRadius: BorderRadius.circular(8.0),
+                                      border: _selectedFolder != null ? Border.all(color: AppColors.primary, width: 1) : null,
+                                    ),
+                                    child: IconButton(
+                                      tooltip: 'Filtrar por carpeta',
+                                      icon: Icon(
+                                        _selectedFolder != null ? Icons.folder : Icons.folder_outlined,
+                                        color: _selectedFolder != null ? AppColors.primary : Colors.grey.shade400,
+                                      ),
+                                      onPressed: () => _showFolderPicker(context, audioManager),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            onChanged: (value) => setState(() => _searchQuery = value),
+                              if (_selectedFolder != null) ...[
+                                const SizedBox(height: 6),
+                                InputChip(
+                                  backgroundColor: Colors.grey.shade900,
+                                  side: const BorderSide(color: AppColors.primary, width: 0.8),
+                                  avatar: const Icon(Icons.folder, color: AppColors.primary, size: 16),
+                                  label: Text(
+                                    '$_selectedFolder (${filteredSongs.length})',
+                                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                                  ),
+                                  deleteIcon: const Icon(Icons.close, size: 14, color: Colors.grey),
+                                  onDeleted: () => setState(() => _selectedFolder = null),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                         Expanded(
-                          child: ListView.builder(
-                            padding: EdgeInsets.only(bottom: audioManager.currentSong != null ? 80 : 20),
-                            itemCount: filteredSongs.length,
-                            itemBuilder: (context, index) {
+                          child: Stack(
+                            children: [
+                              ListView.builder(
+                                controller: _scrollController,
+                                itemExtent: 72.0,
+                                padding: EdgeInsets.only(
+                                  right: filteredSongs.length > 20 && _searchQuery.isEmpty ? 24 : 0,
+                                  bottom: audioManager.currentSong != null ? 80 : 20,
+                                ),
+                                itemCount: filteredSongs.length,
+                                itemBuilder: (context, index) {
                               final song = filteredSongs[index];
-                              // Find the global index for playback
-                              final globalIndex = audioManager.songs.indexOf(song);
                               final isPlaying = audioManager.currentSong?.id == song.id;
                               
                               final metadata = audioManager.simulatedMetadata[song.data];
@@ -173,7 +286,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                  artworkWidget = ClipRRect(
                                    borderRadius: BorderRadius.circular(4),
                                    child: artworkUrl.startsWith('file://')
-                                    ? Image.file(File(artworkUrl.replaceFirst('file://', '')), width: 50, height: 50, fit: BoxFit.cover)
+                                    // cacheWidth/Height: decodificar a tamaño de miniatura, no la portada de 1080px.
+                                    ? Image.file(File(artworkUrl.replaceFirst('file://', '')), width: 50, height: 50, cacheWidth: 150, cacheHeight: 150, fit: BoxFit.cover)
                                      : CachedNetworkImage(
                                          imageUrl: artworkUrl,
                                          width: 50,
@@ -233,7 +347,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                   style: const TextStyle(color: Colors.grey),
                                 ),
                                 onTap: () {
-                                  audioManager.playSong(globalIndex);
+                                  // La cola es la lista tal como se ve (orden alfabético,
+                                  // carpeta y búsqueda); si no, "siguiente" brincaba a
+                                  // canciones en el orden interno de MediaStore.
+                                  audioManager.playQueue(filteredSongs, index);
                                 },
                                 onLongPress: () {
                                   showModalBottomSheet(
@@ -269,9 +386,31 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                               );
                             },
                           ),
-                        ),
-                      ],
+                          if (filteredSongs.length > 20 && _searchQuery.isEmpty)
+                            Positioned(
+                              right: 2,
+                              top: 8,
+                              bottom: audioManager.currentSong != null ? 88 : 28,
+                              child: AlphabetSidebar(
+                                alphabet: const [
+                                  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+                                  'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '#'
+                                ],
+                                availableLetters: letterIndices.keys.toSet(),
+                                onLetterSelected: (letter) {
+                                  final targetIndex = letterIndices[letter];
+                                  if (targetIndex != null && _scrollController.hasClients) {
+                                    final targetOffset = (targetIndex * 72.0).clamp(0.0, _scrollController.position.maxScrollExtent);
+                                    _scrollController.jumpTo(targetOffset);
+                                  }
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
+                  ],
+                ),
                     if (audioManager.currentSong != null)
                       const Positioned(
                         bottom: 0,
@@ -284,10 +423,103 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
+  void _showFolderPicker(BuildContext context, AudioManager audioManager) {
+    final Map<String, int> folderCounts = {};
+    for (final song in audioManager.songs) {
+      final parts = song.data.split('/');
+      final folderName = parts.length > 1 ? parts[parts.length - 2] : 'Otras';
+      folderCounts[folderName] = (folderCounts[folderName] ?? 0) + 1;
+    }
+    final sortedFolders = folderCounts.keys.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade700,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.folder_open, color: AppColors.primary, size: 22),
+                    SizedBox(width: 8),
+                    Text(
+                      'Filtrar por carpeta',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(color: Colors.white12, height: 1),
+              Expanded(
+                child: ListView(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.all_inclusive, color: Colors.white70),
+                      title: const Text('Todas las canciones', style: TextStyle(color: Colors.white)),
+                      subtitle: Text('${audioManager.songs.length} canciones', style: TextStyle(color: Colors.grey.shade400)),
+                      trailing: _selectedFolder == null ? const Icon(Icons.check, color: AppColors.primary) : null,
+                      onTap: () {
+                        setState(() => _selectedFolder = null);
+                        Navigator.pop(context);
+                      },
+                    ),
+                    ...sortedFolders.map((folder) {
+                      final isSelected = _selectedFolder == folder;
+                      return ListTile(
+                        leading: Icon(Icons.folder, color: isSelected ? AppColors.primary : Colors.grey.shade400),
+                        title: Text(
+                          folder,
+                          style: TextStyle(
+                            color: isSelected ? AppColors.primary : Colors.white,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${folderCounts[folder]} canciones',
+                          style: TextStyle(color: Colors.grey.shade400, fontSize: 13),
+                        ),
+                        trailing: isSelected ? const Icon(Icons.check, color: AppColors.primary) : null,
+                        onTap: () {
+                          setState(() => _selectedFolder = folder);
+                          Navigator.pop(context);
+                        },
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _updateCovers(BuildContext context, AudioManager audioManager) {
     _syncIconController.repeat();
     AppToast.show(context, 'Actualizando portadas...', type: AppToastType.info);
-    audioManager.syncMissingCovers().then((_) async {
+    audioManager.syncMissingCovers(manual: true).then((_) async {
       _syncIconController.stop();
       if (!mounted) return;
       // Refresca la pantalla de inicio para reflejar las portadas nuevas.
@@ -295,6 +527,27 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       if (!mounted) return;
       AppToast.show(context, 'Portadas actualizadas', type: AppToastType.success);
     });
+  }
+
+  Future<void> _backupCovers(BuildContext context, AudioManager audioManager) async {
+    AppToast.show(context, 'Preparando respaldo...', type: AppToastType.info);
+    try {
+      await CoverBackupService.exportBackup(audioManager);
+    } catch (e) {
+      if (!context.mounted) return;
+      AppToast.show(context, 'No se pudo crear el respaldo', type: AppToastType.error);
+    }
+  }
+
+  Future<void> _restoreCovers(BuildContext context, AudioManager audioManager) async {
+    try {
+      final count = await CoverBackupService.importBackup(audioManager);
+      if (count == null || !context.mounted) return;
+      AppToast.show(context, 'Respaldo restaurado: $count canciones', type: AppToastType.success);
+    } catch (e) {
+      if (!context.mounted) return;
+      AppToast.show(context, 'Ese archivo no es un respaldo válido', type: AppToastType.error);
+    }
   }
 
   void _confirmDeleteSong(BuildContext context, AudioManager audioManager, String path, String title) {

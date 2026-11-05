@@ -73,6 +73,8 @@ class _MiniPlayerState extends State<MiniPlayer> {
               File(artworkUrl.replaceFirst('file://', '')),
               width: 48,
               height: 48,
+              cacheWidth: 150,
+              cacheHeight: 150,
               fit: BoxFit.cover,
             )
           : CachedNetworkImage(
@@ -143,7 +145,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
           top: 4.0,
         ),
         decoration: BoxDecoration(
-          color: _bgColor.withOpacity(0.95),
+          color: _bgColor.withValues(alpha: 0.95),
           borderRadius: BorderRadius.circular(16.0),
         ),
         height: 64,
@@ -179,7 +181,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Colors.white.withOpacity(0.7),
+                            color: Colors.white.withValues(alpha: 0.7),
                             fontSize: 12,
                           ),
                         ),

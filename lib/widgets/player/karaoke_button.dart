@@ -7,10 +7,10 @@ class KaraokeButton extends StatefulWidget {
   final VoidCallback onTap;
 
   const KaraokeButton({
-    Key? key,
+    super.key,
     required this.isActive,
     required this.onTap,
-  }) : super(key: key);
+  });
 
   @override
   State<KaraokeButton> createState() => _KaraokeButtonState();
@@ -74,7 +74,7 @@ class _KaraokeButtonState extends State<KaraokeButton> with SingleTickerProvider
                       height: 32,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.primary.withOpacity(0.3),
+                        color: AppColors.primary.withValues(alpha: 0.3),
                       ),
                     ),
                   ),

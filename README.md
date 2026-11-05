@@ -39,7 +39,8 @@ y escuchá todo sin conexión — usando YouTube / YouTube Music como fuente de 
 | 📚 **Biblioteca** | Playlists propias, favoritos, y opción de ocultar o eliminar canciones. |
 | 🎤 **Karaoke** | Letras sincronizadas en tiempo real con la canción. |
 | ▶️ **Reproductor** | Mini-player con barra de progreso + vista completa, reproducción en segundo plano. |
-| 🖼️ **Portadas** | Extracción automática de metadatos y carátulas, con paleta de colores dinámica según el álbum. |
+| 🖼️ **Portadas** | Búsqueda automática de carátulas y metadatos, paleta de colores dinámica según el álbum, y respaldo/restauración para no perderlas al reinstalar. |
+| 🔤 **Navegación** | Índice alfabético lateral y filtro por carpeta para bibliotecas grandes. |
 | 🎬 **Videos locales** | Pestaña dedicada en la Biblioteca para tus videos descargados. |
 
 ## 🛠️ Tecnologías
@@ -54,6 +55,7 @@ y escuchá todo sin conexión — usando YouTube / YouTube Music como fuente de 
 - [Flutter](https://flutter.dev) / Dart
 - `just_audio` + `just_audio_background` para la reproducción
 - `youtube_explode_dart` y `dart_ytmusic_api` para obtener el contenido
+- `audio_metadata_reader` para leer/escribir etiquetas ID3 (Dart puro, sin librerías nativas)
 - `sqflite` para almacenamiento local
 - `provider` para el manejo de estado
 - `cached_network_image` para el caché de portadas/miniaturas
@@ -78,7 +80,14 @@ flutter build apk      # generar la APK de release
 
 ## 🗓️ Historial de versiones
 
-### `v1.1.0` (actual)
+### `v1.2.0` (actual)
+- **Inicio**: índice alfabético lateral para saltar a una letra, filtro por carpeta, y la cola de reproducción respeta el orden y filtro que ves en pantalla. Se ocultan automáticamente audios que no son música (notas de voz de WhatsApp, descargas de TikTok, nombres autogenerados).
+- **Portadas**: las portadas se buscan solas en segundo plano, una sola vez por canción (abrir la app ya no repite búsquedas), con coincidencia estricta por título, artista y duración para no asignar la canción de otro artista. "Actualizar portadas" reintenta las pendientes y las incrusta en el archivo. Nuevo **respaldo y restauración** de portadas desde el menú ⋮ para conservarlas al reinstalar.
+- **Descargas**: fix de descargas que se quedaban trabadas en 100%.
+- **Reproductor**: foto de artista más confiable en la hoja de opciones, y controles en la notificación del sistema.
+- **Rendimiento / compatibilidad**: miniaturas decodificadas a tamaño reducido (scroll más fluido y menos memoria), y compatibilidad con dispositivos de páginas de 16 KB (Android 15+) al reemplazar `audiotags` por `audio_metadata_reader`, sin librerías nativas.
+
+### `v1.1.0`
 - **Explorar**: vista previa (audio) de canciones y videos antes de descargar; descarga de video con selector de calidad, además del audio en MP3; búsqueda de álbumes reactivada; feedback visual de error en descargas con reintento.
 - **Biblioteca / Inicio**: eliminar una canción ahora la borra permanentemente (ya no queda en "ocultas"); "Actualizar portadas" también corrige artista/título vía YouTube Music; fix de miniaturas de video que se recargaban al volver de reproducir un video.
 - **Reproductor**: rediseño de la hoja de opciones (accesos rápidos, fotos de artista más confiables) y barra de progreso en el mini-player.

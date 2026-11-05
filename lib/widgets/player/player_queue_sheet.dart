@@ -15,12 +15,12 @@ class PlayerQueueSheet extends StatelessWidget {
   final Color bgColor;
 
   const PlayerQueueSheet({
-    Key? key,
+    super.key,
     required this.isExpanded,
     required this.onToggle,
     required this.onDragUpdate,
     required this.bgColor,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -41,10 +41,10 @@ class PlayerQueueSheet extends StatelessWidget {
             filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
             child: Container(
               decoration: BoxDecoration(
-                color: bgColor.withOpacity(0.6), // Glassmorphism using dominant color
+                color: bgColor.withValues(alpha: 0.6), // Glassmorphism using dominant color
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
                 border: Border(
-                  top: BorderSide(color: Colors.white.withOpacity(0.1), width: 1),
+                  top: BorderSide(color: Colors.white.withValues(alpha: 0.1), width: 1),
                 ),
               ),
               child: Column(
@@ -62,7 +62,7 @@ class PlayerQueueSheet extends StatelessWidget {
                             width: 48,
                             height: 6,
                             decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.4),
+                              color: Colors.white.withValues(alpha: 0.4),
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
@@ -109,7 +109,7 @@ class PlayerQueueSheet extends StatelessWidget {
                                     artworkWidget = artworkUrl.startsWith('file://') 
                                       ? Image.file(
                                           File(artworkUrl.replaceFirst('file://', '')),
-                                          width: 50, height: 50, fit: BoxFit.cover,
+                                          width: 50, height: 50, cacheWidth: 150, cacheHeight: 150, fit: BoxFit.cover,
                                         )
                                       : CachedNetworkImage(
                                           imageUrl: artworkUrl,
@@ -166,7 +166,7 @@ class PlayerQueueSheet extends StatelessWidget {
                                                 artworkWidget,
                                                 if (isPlaying)
                                                   Container(
-                                                    color: Colors.black.withOpacity(0.6),
+                                                    color: Colors.black.withValues(alpha: 0.6),
                                                     child: const Center(
                                                       child: FaIcon(FontAwesomeIcons.volumeHigh, color: AppColors.primary, size: 20),
                                                     ),

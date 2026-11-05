@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 import '../../services/audio_manager.dart';
 
 class PlayerProgressBar extends StatelessWidget {
-  const PlayerProgressBar({Key? key}) : super(key: key);
+  const PlayerProgressBar({super.key});
 
   String _formatDuration(Duration? duration) {
     if (duration == null) return "0:00";
@@ -34,7 +34,7 @@ class PlayerProgressBar extends StatelessWidget {
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
                 activeTrackColor: Colors.white,
-                inactiveTrackColor: Colors.white.withOpacity(0.3),
+                inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
                 thumbColor: Colors.white,
               ),
               child: Slider(
@@ -63,14 +63,14 @@ class PlayerProgressBar extends StatelessWidget {
                   Text(
                     _formatDuration(position),
                     style: TextStyle(
-                      color: Colors.white.withOpacity(0.7),
+                      color: Colors.white.withValues(alpha: 0.7),
                       fontSize: 12,
                     ),
                   ),
                   Text(
                     _formatDuration(duration),
                     style: TextStyle(
-                      color: Colors.white.withOpacity(0.7),
+                      color: Colors.white.withValues(alpha: 0.7),
                       fontSize: 12,
                     ),
                   ),

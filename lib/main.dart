@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:screen_recorder/screens/home_screen.dart';
 import 'package:screen_recorder/services/audio_manager.dart';
 import 'package:screen_recorder/services/download_manager.dart';
 import 'package:screen_recorder/services/playlist_manager.dart';
-import 'package:screen_recorder/screens/home_screen.dart';
-
 import 'package:just_audio_background/just_audio_background.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.ryanheise.bg_demo.channel.audio',
-    androidNotificationChannelName: 'Audio playback',
-    androidNotificationOngoing: true,
+    androidNotificationChannelId: 'com.example.screenrecorder.screen_recorder.channel.audio',
+    androidNotificationChannelName: 'Reproducción',
+    androidNotificationOngoing: false,
+    androidNotificationIcon: 'mipmap/ic_launcher',
   );
 
   final playlistManager = PlaylistManager();

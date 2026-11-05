@@ -15,7 +15,26 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+
 subprojects {
+    // Plugins antiguos (p. ej. on_audio_query_android) no declaran namespace, que AGP 8+ exige.
+    // Se configura con la API pública de AGP, no por reflexión.
+    plugins.withId("com.android.library") {
+        extensions.configure<com.android.build.api.dsl.LibraryExtension> {
+            if (namespace == null) {
+                namespace = project.group.toString()
+            }
+
+            // AGP 9 lee compileSdk durante la evaluación y ya no permite forzarlo
+            // después ("It is too late to set compileSdk"). Se respeta el valor
+            // declarado por cada plugin; la verificación de recursos se desactiva abajo.
+            compileOptions {
+                sourceCompatibility = JavaVersion.VERSION_17
+                targetCompatibility = JavaVersion.VERSION_17
+            }
+        }
+    }
+
     project.evaluationDependsOn(":app")
 
     if (project.name != "app") {
@@ -24,34 +43,18 @@ subprojects {
                 jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
             }
         }
-    }
 
-    if (project.name != "app") {
-        afterEvaluate {
-            tasks.withType<JavaCompile>().configureEach {
-                sourceCompatibility = "17"
-                targetCompatibility = "17"
-            }
-            if (hasProperty("android")) {
-                val androidExt = extensions.findByName("android")
-                if (androidExt != null) {
-                    try {
-                        val method = androidExt.javaClass.getMethod("setCompileSdk", Int::class.java)
-                        method.invoke(androidExt, 35)
-                    } catch (e: Exception) {
-                        try {
-                            val method = androidExt.javaClass.getMethod("setCompileSdkVersion", Int::class.java)
-                            method.invoke(androidExt, 35)
-                        } catch (e2: Exception) {}
-                    }
-                    try {
-                        val compileOptions = androidExt.javaClass.getMethod("getCompileOptions").invoke(androidExt)
-                        compileOptions.javaClass.getMethod("setSourceCompatibility", JavaVersion::class.java).invoke(compileOptions, JavaVersion.VERSION_17)
-                        compileOptions.javaClass.getMethod("setTargetCompatibility", JavaVersion::class.java).invoke(compileOptions, JavaVersion.VERSION_17)
-                    } catch (e: Exception) {}
-                }
-            }
+        tasks.withType<JavaCompile>().configureEach {
+            sourceCompatibility = "17"
+            targetCompatibility = "17"
         }
+
+        // Workaround AGP 9.0.1: la verificación de recursos de las librerías lee
+        // merged_res, donde no se copian los "values" de las dependencias
+        // (androidx.core / androidx.media). Es una comprobación redundante: AAPT2
+        // vuelve a validar todos los recursos al enlazar la app en :app:assembleRelease.
+        tasks.matching { it.name.startsWith("verify") && it.name.endsWith("Resources") }
+            .configureEach { enabled = false }
     }
 }
 

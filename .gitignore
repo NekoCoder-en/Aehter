@@ -56,3 +56,9 @@ web/build/
 
 # Debug/scratch files
 david_search.json
+# Widget Preview related
+.widget_preview/
+
+# Herramientas locales (no subir)
+.ai-tools/
+HANDOFF.md

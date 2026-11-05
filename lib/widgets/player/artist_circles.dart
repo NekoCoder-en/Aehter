@@ -65,6 +65,11 @@ class _ArtistAvatarState extends State<_ArtistAvatar> {
     super.initState();
     final key = widget.name.trim().toLowerCase();
     _photoFuture = _photoCache.putIfAbsent(key, () => _fetchChannelPhoto(widget.name));
+    // No guardar "sin foto" para toda la sesión: si falló (sin red, etc.),
+    // la próxima vez que se abra la hoja se vuelve a intentar.
+    _photoFuture.then((url) {
+      if (url == null) _photoCache.remove(key);
+    });
   }
 
   static Future<String?> _fetchChannelPhoto(String name) async {
@@ -75,11 +80,34 @@ class _ArtistAvatarState extends State<_ArtistAvatar> {
     try {
       final ytm = ytmusic.YTMusic();
       await ytm.initialize();
-      final results = await ytm.search(name);
-      final artistResult = results.whereType<ytmusic.ArtistDetailed>().firstOrNull;
-      if (artistResult != null && artistResult.thumbnails.isNotEmpty) {
-        return artistResult.thumbnails.last.url;
+      final normalizedName = name.trim().toLowerCase();
+
+      // Hay muchos perfiles duplicados con el mismo nombre (autogenerados, de
+      // fans) y varios no tienen foto, así que no sirve tomar el primer
+      // artista de la búsqueda. El perfil real es el dueño de las canciones:
+      // entre las canciones firmadas exactamente con este nombre, se usa el
+      // artistId que más se repite.
+      final songs = await ytm.searchSongs(name);
+      final idCounts = <String, int>{};
+      for (final song in songs) {
+        final id = song.artist.artistId;
+        if (id != null && song.artist.name.trim().toLowerCase() == normalizedName) {
+          idCounts[id] = (idCounts[id] ?? 0) + 1;
+        }
       }
+      if (idCounts.isNotEmpty) {
+        final bestId = idCounts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+        final artist = await ytm.getArtist(bestId);
+        if (artist.thumbnails.isNotEmpty) return artist.thumbnails.last.url;
+      }
+
+      // Si no hubo canciones con ese nombre exacto: búsqueda de artistas,
+      // solo coincidencias exactas y con foto.
+      final artists = await ytm.searchArtists(name);
+      final artistResult = artists
+          .where((a) => a.name.trim().toLowerCase() == normalizedName && a.thumbnails.isNotEmpty)
+          .firstOrNull;
+      if (artistResult != null) return artistResult.thumbnails.last.url;
     } catch (_) {
       // sigue al respaldo de YouTube más abajo
     }

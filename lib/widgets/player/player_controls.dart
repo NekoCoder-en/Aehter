@@ -6,7 +6,7 @@ import '../../services/audio_manager.dart';
 import '../../theme/app_colors.dart';
 
 class PlayerControls extends StatelessWidget {
-  const PlayerControls({Key? key}) : super(key: key);
+  const PlayerControls({super.key});
 
   @override
   Widget build(BuildContext context) {

@@ -18,7 +18,7 @@ class LibraryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         backgroundColor: const Color(0xFF121212),
         appBar: AppBar(
@@ -31,6 +31,7 @@ class LibraryScreen extends StatelessWidget {
             unselectedLabelColor: Colors.grey,
             tabs: [
               Tab(text: 'Playlists'),
+              Tab(text: 'Carpetas'),
               Tab(text: 'Videos'),
             ],
           ),
@@ -38,6 +39,7 @@ class LibraryScreen extends StatelessWidget {
         body: TabBarView(
           children: [
             _buildPlaylistsTab(),
+            _buildFoldersTab(),
             const VideoListView(),
           ],
         ),
@@ -88,12 +90,81 @@ class LibraryScreen extends StatelessWidget {
                   iconColor: Colors.white,
                   songPaths: songs,
                 );
-              }).toList(),
+              }),
               const SizedBox(height: 100),
             ],
           );
         },
       );
+  }
+
+  Widget _buildFoldersTab() {
+    return Consumer<AudioManager>(
+      builder: (context, audioManager, child) {
+        if (audioManager.songs.isEmpty) {
+          return Center(
+            child: Text("No se encontraron canciones", style: TextStyle(color: Colors.grey.shade500)),
+          );
+        }
+
+        final Map<String, List<SongModel>> folderMap = {};
+        for (final song in audioManager.songs) {
+          final parts = song.data.split('/');
+          final folderName = parts.length > 1 ? parts[parts.length - 2] : 'Otras';
+          folderMap.putIfAbsent(folderName, () => []).add(song);
+        }
+
+        final sortedFolderNames = folderMap.keys.toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(16.0),
+          itemCount: sortedFolderNames.length,
+          itemBuilder: (context, index) {
+            final folderName = sortedFolderNames[index];
+            final songs = folderMap[folderName]!;
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12.0),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  width: 60,
+                  height: 60,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade900,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Center(
+                    child: Icon(Icons.folder_rounded, color: AppColors.primary, size: 28),
+                  ),
+                ),
+                title: Text(
+                  folderName,
+                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  '${songs.length} canciones',
+                  style: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+                ),
+                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => PlaylistDetailScreen(
+                        title: folderName,
+                        songPaths: songs.map((s) => s.data).toList(),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Widget _buildLibraryItem(BuildContext context, {
@@ -193,7 +264,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                   artworkWidget = ClipRRect(
                     borderRadius: BorderRadius.circular(4),
                     child: artworkUrl.startsWith('file://')
-                      ? Image.file(File(artworkUrl.replaceFirst('file://', '')), width: 50, height: 50, fit: BoxFit.cover)
+                      ? Image.file(File(artworkUrl.replaceFirst('file://', '')), width: 50, height: 50, cacheWidth: 150, cacheHeight: 150, fit: BoxFit.cover)
                       : CachedNetworkImage(
                           imageUrl: artworkUrl,
                           width: 50,
@@ -244,7 +315,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                         context: context,
                         isScrollControlled: true,
                         useSafeArea: true,
-                        barrierColor: Colors.black.withOpacity(0.5),
+                        barrierColor: Colors.black.withValues(alpha: 0.5),
                         builder: (context) => const FullPlayer(),
                       );
                     }
@@ -298,7 +369,7 @@ class HiddenSongsScreen extends StatelessWidget {
                 artworkWidget = ClipRRect(
                   borderRadius: BorderRadius.circular(4),
                   child: artworkUrl.startsWith('file://')
-                      ? Image.file(File(artworkUrl.replaceFirst('file://', '')), width: 50, height: 50, fit: BoxFit.cover)
+                      ? Image.file(File(artworkUrl.replaceFirst('file://', '')), width: 50, height: 50, cacheWidth: 150, cacheHeight: 150, fit: BoxFit.cover)
                       : CachedNetworkImage(
                           imageUrl: artworkUrl,
                           width: 50,

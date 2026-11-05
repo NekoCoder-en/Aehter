@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:audiotags/audiotags.dart';
+import 'package:screen_recorder/utils/audio_tag_utils.dart';
 import 'package:screen_recorder/services/lyrics_service.dart';
 
 class DownloadService {
@@ -77,6 +77,9 @@ class DownloadService {
         downloaded += data.length;
         onProgress(downloaded, totalSize);
         fileStream.add(data);
+        // El stream de youtube_explode a veces no emite "done" aunque ya
+        // llegaron todos los bytes y la descarga se quedaba trabada en 100%.
+        if (downloaded >= totalSize) break;
       }
       print("Stream finished. Flushing file...");
       await fileStream.flush();
@@ -122,18 +125,12 @@ class DownloadService {
 
       // Escribir las etiquetas físicas en el archivo
       try {
-        final tag = Tag(
+        await AudioTagUtils.write(
+          finalSavePath,
           title: songTitle,
-          trackArtist: artist,
-          pictures: artworkBytes != null ? [
-            Picture(
-              bytes: Uint8List.fromList(artworkBytes),
-              mimeType: MimeType.jpeg,
-              pictureType: PictureType.coverFront,
-            )
-          ] : [],
+          artist: artist,
+          covers: artworkBytes != null ? [Uint8List.fromList(artworkBytes)] : [],
         );
-        await AudioTags.write(finalSavePath, tag);
         print("ID3 tags injected successfully!");
       } catch (e) {
         print("Error injecting ID3 tags: $e");
@@ -148,9 +145,10 @@ class DownloadService {
         print("Error prefetching lyrics: $e");
       });
 
-      // Request system to scan
+      // Request system to scan. Con timeout: scanMedia puede no resolver
+      // nunca y dejaría la descarga trabada en 100% (ver downloadVideo).
       try {
-        await _audioQuery.scanMedia(finalSavePath);
+        await _audioQuery.scanMedia(finalSavePath).timeout(const Duration(seconds: 5));
       } catch (e) {
         print("Error scanning media: $e");
       }
@@ -200,6 +198,8 @@ class DownloadService {
         downloaded += data.length;
         onProgress(downloaded, totalSize);
         fileStream.add(data);
+        // Igual que en downloadAudio: no esperar un "done" que puede no llegar.
+        if (downloaded >= totalSize) break;
       }
       await fileStream.flush();
       await fileStream.close();

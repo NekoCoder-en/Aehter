@@ -103,9 +103,7 @@ class LyricsService {
       }
       
       // Si no hay match exacto, tomamos la primera por defecto
-      if (songResult == null) {
-        songResult = songs.firstOrNull;
-      }
+      songResult ??= songs.firstOrNull;
       
       if (songResult == null) {
         // Fallback a local si falla el internet

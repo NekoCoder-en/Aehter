@@ -7,7 +7,7 @@ import 'package:on_audio_query/on_audio_query.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:flutter/material.dart';
 import 'package:dart_ytmusic_api/dart_ytmusic_api.dart' as ytmusic;
-import 'package:audiotags/audiotags.dart';
+import 'package:screen_recorder/utils/audio_tag_utils.dart';
 import 'package:dio/dio.dart' as dio_pkg;
 import 'dart:typed_data';
 
@@ -78,6 +78,112 @@ class AudioManager extends ChangeNotifier {
     return normalized.isEmpty || _unknownArtistValues.contains(normalized);
   }
 
+  // Marcas de audios que no son música: notas de voz de WhatsApp y descargas
+  // de TikTok (ssstik/snaptik ponen su dominio como artista o en el nombre).
+  static const List<String> _junkMarkers = [
+    'AUD-',
+    'PTT-',
+    '-WA',
+    'SSSTIK',
+    'SNAPTIK',
+  ];
+
+  // Títulos autogenerados: solo dígitos/separadores (timestamps como
+  // "1784011640733" o "20231015_123456") o hashes hex largos
+  // ("8fe98d9279c3539ed545de529..."). Títulos reales con números, como
+  // "7 rings", no coinciden porque llevan letras.
+  static final RegExp _numericNamePattern = RegExp(r'^[\d\s_\-.]{8,}$');
+  static final RegExp _hashNamePattern = RegExp(r'[0-9a-f]{16,}', caseSensitive: false);
+
+  bool _isJunkAudio(SongModel song) {
+    final title = song.title.trim();
+    final fileName = song.data.split('/').last.toUpperCase();
+    final artist = (song.artist ?? '').toUpperCase();
+    final upperTitle = title.toUpperCase();
+
+    for (final marker in _junkMarkers) {
+      if (upperTitle.contains(marker) || fileName.contains(marker) || artist.contains(marker)) {
+        return true;
+      }
+    }
+
+    if (_numericNamePattern.hasMatch(title)) return true;
+    final hashMatch = _hashNamePattern.firstMatch(title);
+    // Exigir al menos un dígito evita descartar palabras raras hechas solo de a-f.
+    if (hashMatch != null && hashMatch.group(0)!.contains(RegExp(r'\d'))) return true;
+
+    return false;
+  }
+
+  /// Deduce artista y título del nombre de archivo ("Artista - Título.mp3").
+  ({String artist, String title}) _parseFileName(String path) {
+    final filename = path.split('/').last.replaceAll(RegExp(r'\.[^.]+$'), '');
+    for (final separator in [' - ', '-', '_']) {
+      if (filename.contains(separator)) {
+        final parts = filename.split(separator);
+        return (artist: parts[0].trim(), title: parts.sublist(1).join(separator).trim());
+      }
+    }
+    return (artist: 'Unknown Artist', title: filename);
+  }
+
+  /// Versiones anteriores de "Actualizar portadas" tomaban el primer resultado
+  /// de YouTube Music aunque fuera de otro artista (p. ej. el "Feel Me" de
+  /// Trueno quedó como el de Sech) y lo escribían en el registro y en el ID3.
+  /// Esto deshace ese daño una sola vez: si una canción tiene portada
+  /// sincronizada y su artista no aparece en el nombre del archivo, se vuelve
+  /// a lo que dice el nombre del archivo y se quita la portada equivocada.
+  /// Las descargas de la app (AppRec) se excluyen: ahí el artista viene de
+  /// YouTube y el archivo solo lleva el título.
+  Future<void> _repairMismatchedMetadataOnce() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('metadata_repair_v1_done') ?? false) return;
+
+    final docDir = await getApplicationDocumentsDirectory();
+    final coversPath = '${docDir.path}/covers/';
+    int repaired = 0;
+
+    for (final song in songs) {
+      if (song.data.contains('/AppRec/')) continue;
+      final meta = simulatedMetadata[song.data];
+      final artworkUrl = meta?['artworkUrl']?.toString() ?? '';
+      final artist = meta?['artist'] as String?;
+      if (meta == null || !artworkUrl.startsWith('file://$coversPath') || _isUnknownArtist(artist)) continue;
+
+      final fileInfo = ' ${_normalizeForMatch(song.data.split('/').last)} ';
+      if (fileInfo.contains(' ${_normalizeForMatch(artist!)} ')) continue;
+
+      final parsed = _parseFileName(song.data);
+      simulatedMetadata[song.data] = {
+        'artist': parsed.artist,
+        'title': parsed.title,
+        'artworkUrl': null,
+      };
+      repaired++;
+
+      // Quitar también del ID3 el título/artista/portada ajenos, conservando
+      // el resto de campos.
+      try {
+        await AudioTagUtils.write(
+          song.data,
+          title: parsed.title,
+          artist: _isUnknownArtist(parsed.artist) ? null : parsed.artist,
+          covers: [],
+        );
+        await audioQuery.scanMedia(song.data).timeout(const Duration(seconds: 5));
+      } catch (e) {
+        print("Error restoring ID3 for ${song.data}: $e");
+      }
+    }
+
+    if (repaired > 0) {
+      // Esas entradas quedan sin 'coverSearched', así que la sincronización
+      // automática les vuelve a buscar portada, ya con la búsqueda estricta.
+      print("Metadatos restaurados desde el nombre de archivo: $repaired canciones.");
+    }
+    await prefs.setBool('metadata_repair_v1_done', true);
+  }
+
   Future<void> loadSongs() async {
     try {
       final directory = await getApplicationDocumentsDirectory();
@@ -87,6 +193,20 @@ class AudioManager extends ChangeNotifier {
         simulatedMetadata = data.map(
           (key, value) => MapEntry(key, Map<String, dynamic>.from(value)),
         );
+
+        // El respaldo automático de Android puede restaurar el registro tras
+        // reinstalar pero no la carpeta de portadas (es muy pesada). Sin esto,
+        // esas canciones quedarían marcadas como "ya buscadas" apuntando a
+        // archivos que no existen y nunca volverían a tener portada.
+        final coversPath = '${directory.path}/covers/';
+        if (!Directory(coversPath).existsSync()) {
+          for (final meta in simulatedMetadata.values) {
+            if (meta['artworkUrl']?.toString().startsWith('file://$coversPath') ?? false) {
+              meta['artworkUrl'] = null;
+              meta.remove('coverSearched');
+            }
+          }
+        }
       }
     } catch (e) {
       print("Error loading simulated metadata: $e");
@@ -108,11 +228,7 @@ class AudioManager extends ChangeNotifier {
     }
 
     songs = allSongs.where((song) {
-      final title = song.title.toUpperCase();
-      final fileName = song.data.toUpperCase();
-
-      if (title.startsWith('AUD-') || fileName.contains('AUD-')) return false;
-      if (title.contains('-WA') || fileName.contains('-WA')) return false;
+      if (_isJunkAudio(song)) return false;
       if (hiddenSongs.contains(song.data)) return false;
       if (deletedSongs.contains(song.data)) return false;
 
@@ -123,39 +239,28 @@ class AudioManager extends ChangeNotifier {
     for (var song in songs) {
       final meta = simulatedMetadata[song.data];
       if (meta == null || _isUnknownArtist(meta['artist'] as String?)) {
-        final filename = song.data
-            .split('/')
-            .last
-            .replaceAll(RegExp(r'\.mp3|\.m4a'), '');
         String artist = song.artist ?? "Unknown Artist";
         if (_isUnknownArtist(artist)) artist = "Unknown Artist";
         String parsedTitle = song.title;
 
         if (_isUnknownArtist(artist)) {
-          if (filename.contains(" - ")) {
-            final parts = filename.split(" - ");
-            artist = parts[0].trim();
-            parsedTitle = parts.sublist(1).join(" - ").trim();
-          } else if (filename.contains("-")) {
-            final parts = filename.split("-");
-            artist = parts[0].trim();
-            parsedTitle = parts.sublist(1).join("-").trim();
-          } else if (filename.contains("_")) {
-            final parts = filename.split("_");
-            artist = parts[0].trim();
-            parsedTitle = parts.sublist(1).join("_").trim();
-          } else {
-            parsedTitle = filename;
-          }
+          final parsed = _parseFileName(song.data);
+          artist = parsed.artist;
+          parsedTitle = parsed.title;
         }
 
         simulatedMetadata[song.data] = {
           'artist': artist,
           'title': parsedTitle,
           'artworkUrl': meta?['artworkUrl'],
+          // Conservar la marca: si no, las canciones sin artista se volverían
+          // a buscar en cada apertura.
+          if (meta?['coverSearched'] == true) 'coverSearched': true,
         };
       }
     }
+
+    await _repairMismatchedMetadataOnce();
 
     // Restore last played song only if queue is empty (startup)
     if (queue.isEmpty && !audioPlayer.playing) {
@@ -163,9 +268,13 @@ class AudioManager extends ChangeNotifier {
         final prefs = await SharedPreferences.getInstance();
         final lastSongPath = prefs.getString('last_song_path');
         if (lastSongPath != null && songs.isNotEmpty) {
-          final index = songs.indexWhere((s) => s.data == lastSongPath);
+          // Mismo orden alfabético que la lista de Inicio, para que
+          // "siguiente" no brinque a canciones al azar.
+          final ordered = songs.toList()
+            ..sort((a, b) => displayTitle(a).toLowerCase().compareTo(displayTitle(b).toLowerCase()));
+          final index = ordered.indexWhere((s) => s.data == lastSongPath);
           if (index != -1) {
-            await playQueue(songs, index, autoPlay: false);
+            await playQueue(ordered, index, autoPlay: false);
           }
         }
       } catch (e) {
@@ -182,56 +291,154 @@ class AudioManager extends ChangeNotifier {
     }
 
     notifyListeners();
+
+    // Solo buscar en segundo plano si hay canciones que nunca se han buscado
+    // (primera apertura, canciones nuevas o una sincronización que se cortó).
+    // Si ya se buscaron todas, abrir la app no hace ninguna petición de red.
+    if (songs.any((s) => _needsAutoCoverSync(s))) {
+      syncMissingCovers();
+    }
   }
 
-  /// Busca y descarga portadas en alta resolución para las canciones que no
-  /// tienen una o cuya versión local es de baja calidad. Se dispara manualmente
-  /// desde el menú de la pantalla de inicio ("Actualizar portadas"), ya que
-  /// recorrer la biblioteca canción por canción es lento para hacerlo cada vez
-  /// que se abre la app.
-  Future<void> syncMissingCovers() async {
+  Future<void> saveMetadataRegistry() async {
+    final docDir = await getApplicationDocumentsDirectory();
+    await File('${docDir.path}/metadata_registry.json').writeAsString(jsonEncode(simulatedMetadata));
+  }
+
+  /// Integra un registro restaurado desde un respaldo: lo del respaldo manda
+  /// (tiene las portadas y artistas ya corregidos). Se fusiona en memoria,
+  /// así una sincronización en curso no lo pisa al guardar.
+  Future<void> importMetadata(Map<String, Map<String, dynamic>> restored) async {
+    simulatedMetadata.addAll(restored);
+    await saveMetadataRegistry();
+    notifyListeners();
+  }
+
+  /// La sincronización automática solo procesa canciones sin portada que no
+  /// se hayan buscado antes. Las que ya se buscaron sin éxito se marcan con
+  /// 'coverSearched' para no repetir la búsqueda en cada apertura;
+  /// "Actualizar portadas" sí las reintenta (y recupera portadas borradas).
+  /// Solo mira el registro en memoria: nada de disco ni red, porque se evalúa
+  /// para toda la biblioteca en cada apertura.
+  bool _needsAutoCoverSync(SongModel song) {
+    final meta = simulatedMetadata[song.data];
+    return meta?['coverSearched'] != true && meta?['artworkUrl'] == null;
+  }
+
+  /// Busca portadas (y corrige artistas desconocidos) en segundo plano.
+  /// [manual] es el botón "Actualizar portadas": reintenta también las que
+  /// ya se buscaron sin éxito y mejora portadas de baja resolución. La
+  /// automática (al abrir la app) solo atiende canciones nunca buscadas.
+  Future<void> syncMissingCovers({bool manual = false}) async {
     if (isSyncingCovers) return;
     isSyncingCovers = true;
     notifyListeners();
 
     try {
-      await _syncMissingCoversInBackground();
+      await _syncMissingCoversInBackground(manual: manual);
     } finally {
       isSyncingCovers = false;
       notifyListeners();
     }
   }
 
-  Future<void> _syncMissingCoversInBackground() async {
+  /// Minúsculas, sin "(Official Video)"/"[Lyrics]" ni signos, para comparar
+  /// títulos y artistas sin que el formato del nombre de archivo estorbe.
+  static String _normalizeForMatch(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), ' ')
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim();
+
+  static bool _looselyEquals(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return false;
+    if (a == b) return true;
+    // Permite "loca" vs "loca remix", pero no que "a" coincida con todo.
+    return (a.length >= 3 && b.contains(a)) || (b.length >= 3 && a.contains(b));
+  }
+
+  /// Título que se muestra en la lista (registro de metadatos o MediaStore).
+  String displayTitle(SongModel song) =>
+      simulatedMetadata[song.data]?['title']?.toString() ?? song.title;
+
+  /// Un resultado de YouTube Music solo se acepta si el título coincide y el
+  /// artista está respaldado por lo que ya sabemos del archivo: el artista
+  /// conocido o, si no hay, que el nombre del artista aparezca en el nombre
+  /// del archivo / título original, o que la duración sea prácticamente la
+  /// misma (dos canciones distintas con el mismo título casi nunca duran
+  /// igual). Sin esa evidencia no se inventa nada.
+  bool _isReliableMatch(
+    String resultName,
+    String resultArtistName,
+    int? resultSeconds,
+    SongModel song,
+    String title,
+    String artist,
+  ) {
+    final durationMs = song.duration;
+    final resultTitle = _normalizeForMatch(resultName);
+    final resultArtist = _normalizeForMatch(resultArtistName);
+    // El título puede coincidir con el guardado o con el "artista" cuando
+    // este es en realidad el título en otro idioma; en ese caso el artista
+    // no coincidirá y se exigirá además nombre de archivo o duración.
+    final titleMatches = _looselyEquals(resultTitle, _normalizeForMatch(title));
+    final aliasMatches = !_isUnknownArtist(artist) && _looselyEquals(resultTitle, _normalizeForMatch(artist));
+    if (!titleMatches && !aliasMatches) return false;
+
+    // Si el artista guardado coincide, listo. Si no coincide no se descarta
+    // todavía: a veces ese "artista" es en realidad el título en otro idioma
+    // (p. ej. "AiAiA" con artista "アイ・アイ・ア"), así que se exige la
+    // misma evidencia que cuando no hay artista.
+    if (!_isUnknownArtist(artist) && _looselyEquals(resultArtist, _normalizeForMatch(artist))) {
+      return true;
+    }
+    final fileInfo = _normalizeForMatch('${song.data.split('/').last} ${song.title}');
+    if (resultArtist.length >= 2 && ' $fileInfo '.contains(' $resultArtist ')) return true;
+
+    if (resultSeconds == null || durationMs == null || durationMs <= 0) return false;
+    return (resultSeconds - durationMs / 1000).abs() <= 3;
+  }
+
+  Future<void> _syncMissingCoversInBackground({required bool manual}) async {
     final docDir = await getApplicationDocumentsDirectory();
     final coversDir = Directory('${docDir.path}/covers');
     if (!await coversDir.exists()) await coversDir.create(recursive: true);
 
     bool registryChanged = false;
+    int coversSinceNotify = 0;
+    int processedSinceFlush = 0;
     final ytm = ytmusic.YTMusic();
     bool ytmInitialized = false;
+    Future<void>? ytmInit;
+    final dio = dio_pkg.Dio();
 
-    // Usamos toList() para iterar sobre una copia segura
-    for (var song in songs.toList()) {
+    /// Devuelve true si la canción se procesó (para marcarla como buscada).
+    Future<bool> syncSong(SongModel song) async {
+      if (!manual && !_needsAutoCoverSync(song)) return false;
+
       final meta = simulatedMetadata[song.data];
       String? artworkUrl = meta?['artworkUrl']?.toString();
-      final needsArtistFix = _isUnknownArtist(meta?['artist'] as String?);
+      final alreadySearched = meta?['coverSearched'] == true;
+      // En automático no se corrigen artistas de canciones ya buscadas.
+      final needsArtistFix = _isUnknownArtist(meta?['artist'] as String?) && (manual || !alreadySearched);
 
       bool needsArtworkSync;
       if (artworkUrl == null) {
         // Sin portada asignada todavía: hay que buscarla.
         needsArtworkSync = true;
       } else if (artworkUrl.startsWith('http')) {
-        needsArtworkSync = true;
+        needsArtworkSync = manual && !alreadySearched;
       } else if (artworkUrl.startsWith('file://')) {
         final localFile = File(artworkUrl.replaceFirst('file://', ''));
-        // Si no existe o pesa menos de 40KB, es casi seguro que es baja resolución (o falta).
-        needsArtworkSync = !localFile.existsSync() || localFile.lengthSync() < 40000;
+        // Si no existe hay que buscarla. Si pesa menos de 40KB es casi seguro
+        // baja resolución: solo se intenta mejorar a mano y una sola vez.
+        needsArtworkSync = !localFile.existsSync() ||
+            (manual && !alreadySearched && localFile.lengthSync() < 40000);
       } else {
         needsArtworkSync = false;
       }
 
-      if (!needsArtworkSync && !needsArtistFix) continue;
+      if (!needsArtworkSync && !needsArtistFix) return false;
 
       Uint8List? hdArtworkBytes;
       String? correctedArtist;
@@ -244,10 +451,7 @@ class AudioManager extends ChangeNotifier {
           Uint8List? localBytes = await audioQuery.queryArtwork(song.id, ArtworkType.AUDIO);
           if (localBytes == null || localBytes.isEmpty) {
             try {
-              final tag = await AudioTags.read(song.data);
-              if (tag != null && tag.pictures.isNotEmpty) {
-                localBytes = tag.pictures.first.bytes;
-              }
+              localBytes = await AudioTagUtils.readCover(song.data);
             } catch (e) {
               print("Error reading ID3 directly: $e");
             }
@@ -264,33 +468,66 @@ class AudioManager extends ChangeNotifier {
       // YouTube Music: esto permite corregir artista/título aunque la portada ya esté bien.
       if (hdArtworkBytes == null || needsArtistFix) {
         try {
+          // Varias canciones se procesan a la vez: inicializar una sola vez.
           if (!ytmInitialized) {
-            await ytm.initialize();
+            await (ytmInit ??= ytm.initialize());
             ytmInitialized = true;
           }
 
           final artist = (meta?['artist'] as String?) ?? '';
           final title = (meta?['title'] as String?) ?? song.title;
 
-          String query = title;
-          if (!_isUnknownArtist(artist)) {
-            query = "$artist $title";
+          // Primero "artista título"; si no aparece nada, solo el título, por
+          // si el artista guardado está mal (y ensucia la búsqueda).
+          final queries = [
+            if (!_isUnknownArtist(artist)) "$artist $title",
+            title,
+          ];
+
+          // Buscar solo canciones (search() general mezcla artistas, álbumes
+          // y playlists y casi no deja canciones con qué comparar); si no hay
+          // coincidencia, probar con videos, porque mucha música solo está
+          // subida como video ("... (Official Video)").
+          // Nunca tomar el primer resultado a ciegas: con títulos genéricos
+          // ("Loca") devuelve la canción de otro artista. Si ninguno coincide,
+          // la canción se queda como está.
+          ({String name, String artist, List<ytmusic.ThumbnailFull> thumbnails})? match;
+          for (final query in queries) {
+            final songMatch = (await ytm.searchSongs(query))
+                .take(8)
+                .where((r) => _isReliableMatch(r.name, r.artist.name, r.duration, song, title, artist))
+                .firstOrNull;
+            if (songMatch != null) {
+              match = (name: songMatch.name, artist: songMatch.artist.name, thumbnails: songMatch.thumbnails);
+              break;
+            }
+            final videoMatch = (await ytm.searchVideos(query))
+                .take(8)
+                .where((r) => _isReliableMatch(r.name, r.artist.name, r.duration, song, title, artist))
+                .firstOrNull;
+            if (videoMatch != null) {
+              match = (name: videoMatch.name, artist: videoMatch.artist.name, thumbnails: videoMatch.thumbnails);
+              break;
+            }
           }
 
-          final results = await ytm.search(query);
-          final songResult = results.whereType<ytmusic.SongDetailed>().firstOrNull;
-
-          if (songResult != null) {
+          if (match != null) {
+            // Si el "artista" guardado resultó ser el título en otro idioma,
+            // también es un artista falso: corregirlo, pero conservar el título.
+            final artistIsTitleAlias = !_isUnknownArtist(artist) &&
+                _looselyEquals(_normalizeForMatch(match.name), _normalizeForMatch(artist));
             if (needsArtistFix) {
-              correctedArtist = songResult.artist.name;
-              correctedTitle = songResult.name;
+              correctedArtist = match.artist;
+              correctedTitle = match.name;
+            } else if (artistIsTitleAlias) {
+              correctedArtist = match.artist;
+              correctedTitle = title;
             }
 
-            if (hdArtworkBytes == null && songResult.thumbnails.isNotEmpty) {
-              final rawUrl = songResult.thumbnails.last.url;
+            if (hdArtworkBytes == null && match.thumbnails.isNotEmpty) {
+              final rawUrl = match.thumbnails.last.url;
               final hdUrl = rawUrl.replaceFirst(RegExp(r'=w\d+-h\d+.*'), '=w1080-h1080');
 
-              final dio = dio_pkg.Dio();
               final res = await dio.get<List<int>>(
                 hdUrl,
                 options: dio_pkg.Options(responseType: dio_pkg.ResponseType.bytes),
@@ -306,7 +543,7 @@ class AudioManager extends ChangeNotifier {
         }
       }
 
-      if (hdArtworkBytes == null && correctedArtist == null) continue;
+      if (hdArtworkBytes == null && correctedArtist == null) return true;
 
       simulatedMetadata[song.data] = simulatedMetadata[song.data] ?? {};
       final songMeta = simulatedMetadata[song.data]!;
@@ -320,29 +557,69 @@ class AudioManager extends ChangeNotifier {
       // 3. Guardar la portada físicamente (si se encontró una nueva)
       if (hdArtworkBytes != null) {
         final safeTitle = (songMeta['title']?.toString() ?? song.data.split('/').last).replaceAll(RegExp(r'[\\/*?:"<>|]'), "");
-        final artFile = File('${coversDir.path}/$safeTitle.jpg');
+        // El id evita que dos canciones con el mismo título compartan portada.
+        final artFile = File('${coversDir.path}/${safeTitle}_${song.id}.jpg');
         await artFile.writeAsBytes(hdArtworkBytes);
 
         songMeta['artworkUrl'] = 'file://${artFile.path}';
         registryChanged = true;
 
-        // Inyectar en ID3 la versión HD (con el artista/título ya corregidos)
+        // Inyectar en ID3 la versión HD (con el artista/título ya corregidos).
+        // Solo a mano: reescribir el archivo de audio completo por cada
+        // canción en la sincronización automática son gigas de escritura; la
+        // app ya muestra la portada desde su propio registro.
+        // Los demás campos existentes (álbum, año, letra...) se conservan.
+        if (manual) {
+          try {
+            final artistTag = songMeta['artist'] as String?;
+            await AudioTagUtils.write(
+              song.data,
+              title: songMeta['title'] as String?,
+              artist: _isUnknownArtist(artistTag) ? null : artistTag,
+              covers: [hdArtworkBytes],
+            );
+          } catch (_) {}
+        }
+
+        // Mostrar las portadas conforme llegan (de 5 en 5).
+        if (++coversSinceNotify >= 5) {
+          coversSinceNotify = 0;
+          notifyListeners();
+        }
+      }
+      return true;
+    }
+
+    // Mismo orden que la lista de Inicio (alfabético), para que las portadas
+    // de lo que el usuario ve primero lleguen primero.
+    final pending = songs.toList()
+      ..sort((a, b) => displayTitle(a).toLowerCase().compareTo(displayTitle(b).toLowerCase()));
+
+    // Varias búsquedas en paralelo: una por una, 7000 canciones tardan horas.
+    int nextIndex = 0;
+    Future<void> worker() async {
+      while (nextIndex < pending.length) {
+        final song = pending[nextIndex++];
+        bool processed = false;
         try {
-           final newTag = Tag(
-             title: songMeta['title'],
-             trackArtist: songMeta['artist'],
-             pictures: [
-               Picture(
-                 bytes: hdArtworkBytes,
-                 mimeType: MimeType.jpeg,
-                 pictureType: PictureType.coverFront,
-               )
-             ]
-           );
-           await AudioTags.write(song.data, newTag);
-        } catch (_) {}
+          processed = await syncSong(song);
+        } catch (e) {
+          print("Error sincronizando portada de ${song.title}: $e");
+        }
+        if (!processed) continue;
+
+        // Marcar como buscada (con o sin resultado) para no repetir la
+        // búsqueda en la próxima apertura, y guardar el registro por tandas
+        // para no perder el avance si se cierra la app a medias.
+        (simulatedMetadata[song.data] ??= {})['coverSearched'] = true;
+        registryChanged = true;
+        if (++processedSinceFlush >= 50) {
+          processedSinceFlush = 0;
+          await File('${docDir.path}/metadata_registry.json').writeAsString(jsonEncode(simulatedMetadata));
+        }
       }
     }
+    await Future.wait(List.generate(4, (_) => worker()));
 
     if (registryChanged) {
       final file = File('${docDir.path}/metadata_registry.json');

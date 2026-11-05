@@ -197,7 +197,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                     Navigator.pop(context);
                   },
                 );
-              }).toList(),
+              }),
             ],
           ),
         );
