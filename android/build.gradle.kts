@@ -55,6 +55,17 @@ subprojects {
         // vuelve a validar todos los recursos al enlazar la app en :app:assembleRelease.
         tasks.matching { it.name.startsWith("verify") && it.name.endsWith("Resources") }
             .configureEach { enabled = false }
+
+        // on_audio_query_android declara compileSdk 33 y las dependencias androidx piden 34+.
+        // Se omite esa comprobación solo en ese plugin; en :app (compileSdk 36) sigue activa.
+        // No basta con deshabilitar la tarea: el empaquetado del AAR exige su carpeta de salida.
+        if (project.name == "on_audio_query_android") {
+            tasks.matching { it.name.startsWith("check") && it.name.endsWith("AarMetadata") }
+                .configureEach {
+                    actions.clear()
+                    doLast { outputs.files.forEach { dir -> dir.mkdirs() } }
+                }
+        }
     }
 }
 
