@@ -759,15 +759,20 @@ class AudioManager extends ChangeNotifier {
     final metadata = simulatedMetadata[songPath];
     final title = metadata?['title'] ?? song.title;
     final artist = metadata?['artist'] ?? song.artist ?? "Desconocido";
-    final rawArtworkUrl = metadata?['artworkUrl'];
-    final artworkUri = rawArtworkUrl != null
-        ? Uri.parse(
-            rawArtworkUrl.toString().replaceFirst(
-              RegExp(r'=w\d+-h\d+'),
-              '=w1080-h1080',
-            ),
-          )
-        : null;
+    final artworkUrl = metadata?['artworkUrl']?.toString();
+    // Las portadas locales llevan el título en el nombre del archivo. Con
+    // Uri.parse, un "#" se toma como fragmento y la notificación se queda
+    // mostrando la canción anterior; Uri.file sí escapa esos caracteres.
+    final Uri? artworkUri;
+    if (artworkUrl == null) {
+      artworkUri = null;
+    } else if (artworkUrl.startsWith('file://')) {
+      artworkUri = Uri.file(artworkUrl.replaceFirst('file://', ''));
+    } else {
+      artworkUri = Uri.parse(
+        artworkUrl.replaceFirst(RegExp(r'=w\d+-h\d+'), '=w1080-h1080'),
+      );
+    }
 
     return AudioSource.uri(
       Uri.file(songPath),
