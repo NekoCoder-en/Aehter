@@ -13,7 +13,7 @@ void main() async {
     androidNotificationChannelId: 'com.example.screenrecorder.screen_recorder.channel.audio',
     androidNotificationChannelName: 'Reproducción',
     androidNotificationOngoing: false,
-    androidNotificationIcon: 'mipmap/ic_launcher',
+    androidNotificationIcon: 'drawable/ic_notification',
   );
 
   final playlistManager = PlaylistManager();
