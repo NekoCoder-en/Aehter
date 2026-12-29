@@ -71,7 +71,8 @@ class _AlphabetSidebarState extends State<AlphabetSidebar> {
                 width: 22,
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.25),
+                  // Fondo solo mientras se usa, para que no estorbe sobre la lista.
+                  color: _selectedLetter != null ? Colors.black.withValues(alpha: 0.6) : Colors.transparent,
                   borderRadius: BorderRadius.circular(11),
                 ),
                 child: Column(
@@ -90,8 +91,8 @@ class _AlphabetSidebarState extends State<AlphabetSidebar> {
                             color: isSelected
                                 ? AppColors.primary
                                 : isAvailable
-                                    ? Colors.white.withValues(alpha: 0.85)
-                                    : Colors.white.withValues(alpha: 0.25),
+                                    ? Colors.white.withValues(alpha: 0.6)
+                                    : Colors.white.withValues(alpha: 0.15),
                           ),
                         ),
                       ),
