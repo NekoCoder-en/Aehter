@@ -48,6 +48,8 @@ class AudioManager extends ChangeNotifier {
   // pero en una lista separada para que NO aparezcan en "Canciones ocultas".
   List<String> deletedSongs = [];
   int currentIndex = -1;
+  bool isLoadingSongs = false;
+  bool hasLoadedSongs = false;
   bool isSyncingCovers = false;
 
   // just_audio_background solo permite UNA instancia de AudioPlayer en toda
@@ -185,112 +187,126 @@ class AudioManager extends ChangeNotifier {
   }
 
   Future<void> loadSongs() async {
-    try {
-      final directory = await getApplicationDocumentsDirectory();
-      final file = File('${directory.path}/metadata_registry.json');
-      if (file.existsSync()) {
-        final Map<String, dynamic> data = jsonDecode(file.readAsStringSync());
-        simulatedMetadata = data.map(
-          (key, value) => MapEntry(key, Map<String, dynamic>.from(value)),
-        );
+    isLoadingSongs = true;
+    if (songs.isEmpty) {
+      notifyListeners();
+    }
 
-        // El respaldo automático de Android puede restaurar el registro tras
-        // reinstalar pero no la carpeta de portadas (es muy pesada). Sin esto,
-        // esas canciones quedarían marcadas como "ya buscadas" apuntando a
-        // archivos que no existen y nunca volverían a tener portada.
-        final coversPath = '${directory.path}/covers/';
-        if (!Directory(coversPath).existsSync()) {
-          for (final meta in simulatedMetadata.values) {
-            if (meta['artworkUrl']?.toString().startsWith('file://$coversPath') ?? false) {
-              meta['artworkUrl'] = null;
-              meta.remove('coverSearched');
+    try {
+      try {
+        final directory = await getApplicationDocumentsDirectory();
+        final file = File('${directory.path}/metadata_registry.json');
+        if (file.existsSync()) {
+          final Map<String, dynamic> data = jsonDecode(file.readAsStringSync());
+          simulatedMetadata = data.map(
+            (key, value) => MapEntry(key, Map<String, dynamic>.from(value)),
+          );
+
+          // El respaldo automático de Android puede restaurar el registro tras
+          // reinstalar pero no la carpeta de portadas (es muy pesada). Sin esto,
+          // esas canciones quedarían marcadas como "ya buscadas" apuntando a
+          // archivos que no existen y nunca volverían a tener portada.
+          final coversPath = '${directory.path}/covers/';
+          if (!Directory(coversPath).existsSync()) {
+            for (final meta in simulatedMetadata.values) {
+              if (meta['artworkUrl']?.toString().startsWith('file://$coversPath') ?? false) {
+                meta['artworkUrl'] = null;
+                meta.remove('coverSearched');
+              }
             }
           }
         }
+      } catch (e) {
+        print("Error loading simulated metadata: $e");
       }
-    } catch (e) {
-      print("Error loading simulated metadata: $e");
-    }
 
-    final allSongs = await audioQuery.querySongs(
-      sortType: null,
-      orderType: OrderType.ASC_OR_SMALLER,
-      uriType: UriType.EXTERNAL,
-      ignoreCase: true,
-    );
-
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      hiddenSongs = prefs.getStringList('hidden_songs') ?? [];
-      deletedSongs = prefs.getStringList('deleted_songs') ?? [];
-    } catch (e) {
-      print("Error loading hidden songs: $e");
-    }
-
-    songs = allSongs.where((song) {
-      if (_isJunkAudio(song)) return false;
-      if (hiddenSongs.contains(song.data)) return false;
-      if (deletedSongs.contains(song.data)) return false;
-
-      return true;
-    }).toList();
-
-    // Generar o arreglar metadatos simulados para canciones viejas
-    for (var song in songs) {
-      final meta = simulatedMetadata[song.data];
-      if (meta == null || _isUnknownArtist(meta['artist'] as String?)) {
-        String artist = song.artist ?? "Unknown Artist";
-        if (_isUnknownArtist(artist)) artist = "Unknown Artist";
-        String parsedTitle = song.title;
-
-        if (_isUnknownArtist(artist)) {
-          final parsed = _parseFileName(song.data);
-          artist = parsed.artist;
-          parsedTitle = parsed.title;
-        }
-
-        simulatedMetadata[song.data] = {
-          'artist': artist,
-          'title': parsedTitle,
-          'artworkUrl': meta?['artworkUrl'],
-          // Conservar la marca: si no, las canciones sin artista se volverían
-          // a buscar en cada apertura.
-          if (meta?['coverSearched'] == true) 'coverSearched': true,
-        };
+      List<SongModel> allSongs = [];
+      try {
+        allSongs = await audioQuery.querySongs(
+          sortType: null,
+          orderType: OrderType.ASC_OR_SMALLER,
+          uriType: UriType.EXTERNAL,
+          ignoreCase: true,
+        );
+      } catch (e) {
+        print("Error querying songs: $e");
       }
-    }
 
-    await _repairMismatchedMetadataOnce();
-
-    // Restore last played song only if queue is empty (startup)
-    if (queue.isEmpty && !audioPlayer.playing) {
       try {
         final prefs = await SharedPreferences.getInstance();
-        final lastSongPath = prefs.getString('last_song_path');
-        if (lastSongPath != null && songs.isNotEmpty) {
-          // Mismo orden alfabético que la lista de Inicio, para que
-          // "siguiente" no brinque a canciones al azar.
-          final ordered = songs.toList()
-            ..sort((a, b) => displayTitle(a).toLowerCase().compareTo(displayTitle(b).toLowerCase()));
-          final index = ordered.indexWhere((s) => s.data == lastSongPath);
-          if (index != -1) {
-            await playQueue(ordered, index, autoPlay: false);
-          }
-        }
+        hiddenSongs = prefs.getStringList('hidden_songs') ?? [];
+        deletedSongs = prefs.getStringList('deleted_songs') ?? [];
       } catch (e) {
-        print("Error restoring last song: $e");
+        print("Error loading hidden songs: $e");
       }
-    }
 
-    try {
-      final directory = await getApplicationDocumentsDirectory();
-      final file = File('${directory.path}/metadata_registry.json');
-      await file.writeAsString(jsonEncode(simulatedMetadata));
-    } catch (e) {
-      print("Error saving metadata registry: $e");
-    }
+      songs = allSongs.where((song) {
+        if (_isJunkAudio(song)) return false;
+        if (hiddenSongs.contains(song.data)) return false;
+        if (deletedSongs.contains(song.data)) return false;
 
-    notifyListeners();
+        return true;
+      }).toList();
+
+      // Generar o arreglar metadatos simulados para canciones viejas
+      for (var song in songs) {
+        final meta = simulatedMetadata[song.data];
+        if (meta == null || _isUnknownArtist(meta['artist'] as String?)) {
+          String artist = song.artist ?? "Unknown Artist";
+          if (_isUnknownArtist(artist)) artist = "Unknown Artist";
+          String parsedTitle = song.title;
+
+          if (_isUnknownArtist(artist)) {
+            final parsed = _parseFileName(song.data);
+            artist = parsed.artist;
+            parsedTitle = parsed.title;
+          }
+
+          simulatedMetadata[song.data] = {
+            'artist': artist,
+            'title': parsedTitle,
+            'artworkUrl': meta?['artworkUrl'],
+            // Conservar la marca: si no, las canciones sin artista se volverían
+            // a buscar en cada apertura.
+            if (meta?['coverSearched'] == true) 'coverSearched': true,
+          };
+        }
+      }
+
+      await _repairMismatchedMetadataOnce();
+
+      // Restore last played song only if queue is empty (startup)
+      if (queue.isEmpty && !audioPlayer.playing) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final lastSongPath = prefs.getString('last_song_path');
+          if (lastSongPath != null && songs.isNotEmpty) {
+            // Mismo orden alfabético que la lista de Inicio, para que
+            // "siguiente" no brinque a canciones al azar.
+            final ordered = songs.toList()
+              ..sort((a, b) => displayTitle(a).toLowerCase().compareTo(displayTitle(b).toLowerCase()));
+            final index = ordered.indexWhere((s) => s.data == lastSongPath);
+            if (index != -1) {
+              await playQueue(ordered, index, autoPlay: false);
+            }
+          }
+        } catch (e) {
+          print("Error restoring last song: $e");
+        }
+      }
+
+      try {
+        final directory = await getApplicationDocumentsDirectory();
+        final file = File('${directory.path}/metadata_registry.json');
+        await file.writeAsString(jsonEncode(simulatedMetadata));
+      } catch (e) {
+        print("Error saving metadata registry: $e");
+      }
+    } finally {
+      isLoadingSongs = false;
+      hasLoadedSongs = true;
+      notifyListeners();
+    }
 
     // Solo buscar en segundo plano si hay canciones que nunca se han buscado
     // (primera apertura, canciones nuevas o una sincronización que se cortó).
@@ -733,8 +749,16 @@ class AudioManager extends ChangeNotifier {
   }) async {
     if (startIndex < 0 || startIndex >= newQueue.length) return;
 
+    // Si había una vista previa de Explorar sonando, termina aquí. Sin esto se
+    // seguían ignorando los cambios de índice y la pantalla se quedaba en esta
+    // canción aunque ya sonara otra.
+    _isPreviewingExternal = false;
+
     queue = List.from(newQueue);
     currentIndex = startIndex;
+    // Mostrar la canción de inmediato: con colas grandes, preparar el
+    // reproductor tarda.
+    notifyListeners();
 
     final audioSources = queue.map((song) => _createAudioSource(song)).toList();
     _playlist = ConcatenatingAudioSource(children: audioSources);
@@ -858,7 +882,8 @@ class AudioManager extends ChangeNotifier {
         uri,
         tag: MediaItem(id: source, title: title, artist: artist),
       ));
-      await audioPlayer.play();
+      // Sin await: play() no termina hasta que acaba o se pausa el audio.
+      audioPlayer.play();
     } catch (e) {
       _isPreviewingExternal = false;
       rethrow;
@@ -880,7 +905,7 @@ class AudioManager extends ChangeNotifier {
           initialPosition: _previewSavedPosition ?? Duration.zero,
         );
         if (_previewWasPlaying) {
-          await audioPlayer.play();
+          audioPlayer.play();
         }
       }
     } catch (e) {
