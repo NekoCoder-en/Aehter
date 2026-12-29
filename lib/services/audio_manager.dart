@@ -7,7 +7,9 @@ import 'package:on_audio_query/on_audio_query.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:flutter/material.dart';
 import 'package:dart_ytmusic_api/dart_ytmusic_api.dart' as ytmusic;
+import 'package:screen_recorder/services/equalizer_service.dart';
 import 'package:screen_recorder/utils/audio_tag_utils.dart';
+import 'package:screen_recorder/utils/title_sort.dart';
 import 'package:dio/dio.dart' as dio_pkg;
 import 'dart:typed_data';
 
@@ -20,6 +22,7 @@ class AudioManager extends ChangeNotifier {
   ConcatenatingAudioSource _playlist = ConcatenatingAudioSource(children: []);
 
   AudioManager._internal() {
+    EqualizerService.instance.attach(audioPlayer);
     audioPlayer.currentIndexStream.listen((index) {
       // Mientras se reproduce una vista previa externa (ej. Explorar), el
       // audioPlayer no está usando _playlist, así que hay que ignorar estos
@@ -51,6 +54,16 @@ class AudioManager extends ChangeNotifier {
   bool isLoadingSongs = false;
   bool hasLoadedSongs = false;
   bool isSyncingCovers = false;
+
+  /// Sube cada vez que cambian las canciones o sus títulos/portadas. Inicio la
+  /// usa para no rehacer la lista con los demás avisos del reproductor.
+  int get libraryVersion => _libraryVersion;
+  int _libraryVersion = 0;
+
+  void _notifyLibraryChanged() {
+    _libraryVersion++;
+    notifyListeners();
+  }
 
   // just_audio_background solo permite UNA instancia de AudioPlayer en toda
   // la app, así que la vista previa de Explorar tiene que reusar este mismo
@@ -186,18 +199,32 @@ class AudioManager extends ChangeNotifier {
     await prefs.setBool('metadata_repair_v1_done', true);
   }
 
+  /// Lista guardada de la última vez, para mostrarla al instante al abrir.
+  Future<File> _songsCacheFile() async =>
+      File('${(await getApplicationDocumentsDirectory()).path}/songs_cache.json');
+
+  List<SongModel> _visibleSongs(Iterable<SongModel> all) => all.where((song) {
+        if (_isJunkAudio(song)) return false;
+        if (hiddenSongs.contains(song.data)) return false;
+        if (deletedSongs.contains(song.data)) return false;
+
+        return true;
+      }).toList();
+
   Future<void> loadSongs() async {
     isLoadingSongs = true;
     if (songs.isEmpty) {
       notifyListeners();
     }
 
+    String? savedRegistry;
     try {
       try {
         final directory = await getApplicationDocumentsDirectory();
         final file = File('${directory.path}/metadata_registry.json');
         if (file.existsSync()) {
-          final Map<String, dynamic> data = jsonDecode(file.readAsStringSync());
+          savedRegistry = file.readAsStringSync();
+          final Map<String, dynamic> data = jsonDecode(savedRegistry);
           simulatedMetadata = data.map(
             (key, value) => MapEntry(key, Map<String, dynamic>.from(value)),
           );
@@ -220,18 +247,6 @@ class AudioManager extends ChangeNotifier {
         print("Error loading simulated metadata: $e");
       }
 
-      List<SongModel> allSongs = [];
-      try {
-        allSongs = await audioQuery.querySongs(
-          sortType: null,
-          orderType: OrderType.ASC_OR_SMALLER,
-          uriType: UriType.EXTERNAL,
-          ignoreCase: true,
-        );
-      } catch (e) {
-        print("Error querying songs: $e");
-      }
-
       try {
         final prefs = await SharedPreferences.getInstance();
         hiddenSongs = prefs.getStringList('hidden_songs') ?? [];
@@ -240,13 +255,39 @@ class AudioManager extends ChangeNotifier {
         print("Error loading hidden songs: $e");
       }
 
-      songs = allSongs.where((song) {
-        if (_isJunkAudio(song)) return false;
-        if (hiddenSongs.contains(song.data)) return false;
-        if (deletedSongs.contains(song.data)) return false;
+      // Al abrir la app, mostrar de una vez lo que había la última vez. Lo que
+      // haya cambiado en el teléfono se actualiza después, sin que se note.
+      String? savedSongs;
+      if (songs.isEmpty) {
+        try {
+          final cache = await _songsCacheFile();
+          if (cache.existsSync()) {
+            savedSongs = cache.readAsStringSync();
+            songs = _visibleSongs([for (final info in jsonDecode(savedSongs) as List) SongModel(info as Map)]);
+            if (songs.isNotEmpty) _notifyLibraryChanged();
+          }
+        } catch (e) {
+          print("Error loading songs cache: $e");
+        }
+      }
 
-        return true;
-      }).toList();
+      try {
+        final allSongs = await audioQuery.querySongs(
+          sortType: null,
+          orderType: OrderType.ASC_OR_SMALLER,
+          uriType: UriType.EXTERNAL,
+          ignoreCase: true,
+        );
+        songs = _visibleSongs(allSongs);
+
+        final currentSongs = jsonEncode([for (final song in allSongs) song.getMap]);
+        if (currentSongs != savedSongs) {
+          await (await _songsCacheFile()).writeAsString(currentSongs);
+        }
+      } catch (e) {
+        // Si falla la consulta se queda la lista que ya se estaba mostrando.
+        print("Error querying songs: $e");
+      }
 
       // Generar o arreglar metadatos simulados para canciones viejas
       for (var song in songs) {
@@ -275,37 +316,19 @@ class AudioManager extends ChangeNotifier {
 
       await _repairMismatchedMetadataOnce();
 
-      // Restore last played song only if queue is empty (startup)
-      if (queue.isEmpty && !audioPlayer.playing) {
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          final lastSongPath = prefs.getString('last_song_path');
-          if (lastSongPath != null && songs.isNotEmpty) {
-            // Mismo orden alfabético que la lista de Inicio, para que
-            // "siguiente" no brinque a canciones al azar.
-            final ordered = songs.toList()
-              ..sort((a, b) => displayTitle(a).toLowerCase().compareTo(displayTitle(b).toLowerCase()));
-            final index = ordered.indexWhere((s) => s.data == lastSongPath);
-            if (index != -1) {
-              await playQueue(ordered, index, autoPlay: false);
-            }
-          }
-        } catch (e) {
-          print("Error restoring last song: $e");
-        }
-      }
-
       try {
-        final directory = await getApplicationDocumentsDirectory();
-        final file = File('${directory.path}/metadata_registry.json');
-        await file.writeAsString(jsonEncode(simulatedMetadata));
+        final registry = jsonEncode(simulatedMetadata);
+        if (registry != savedRegistry) {
+          final directory = await getApplicationDocumentsDirectory();
+          await File('${directory.path}/metadata_registry.json').writeAsString(registry);
+        }
       } catch (e) {
         print("Error saving metadata registry: $e");
       }
     } finally {
       isLoadingSongs = false;
       hasLoadedSongs = true;
-      notifyListeners();
+      _notifyLibraryChanged();
     }
 
     // Solo buscar en segundo plano si hay canciones que nunca se han buscado
@@ -313,6 +336,27 @@ class AudioManager extends ChangeNotifier {
     // Si ya se buscaron todas, abrir la app no hace ninguna petición de red.
     if (songs.any((s) => _needsAutoCoverSync(s))) {
       syncMissingCovers();
+    }
+
+    // Al final y con la lista ya en pantalla: preparar el reproductor puede
+    // tardar, y antes la dejaba vacía mientras tanto.
+    await _restoreLastSong();
+  }
+
+  /// Deja lista la última canción, solo al abrir la app (cola vacía).
+  Future<void> _restoreLastSong() async {
+    if (queue.isNotEmpty || songs.isEmpty || audioPlayer.playing || _isPreviewingExternal) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastSongPath = prefs.getString('last_song_path');
+      if (lastSongPath == null || queue.isNotEmpty || _isPreviewingExternal) return;
+      // Mismo orden que la lista de Inicio, para que "siguiente" no brinque a
+      // canciones al azar.
+      final ordered = _songsByTitle();
+      final index = ordered.indexWhere((s) => s.data == lastSongPath);
+      if (index != -1) await playQueue(ordered, index, autoPlay: false);
+    } catch (e) {
+      print("Error restoring last song: $e");
     }
   }
 
@@ -327,7 +371,7 @@ class AudioManager extends ChangeNotifier {
   Future<void> importMetadata(Map<String, Map<String, dynamic>> restored) async {
     simulatedMetadata.addAll(restored);
     await saveMetadataRegistry();
-    notifyListeners();
+    _notifyLibraryChanged();
   }
 
   /// La sincronización automática solo procesa canciones sin portada que no
@@ -376,6 +420,13 @@ class AudioManager extends ChangeNotifier {
   /// Título que se muestra en la lista (registro de metadatos o MediaStore).
   String displayTitle(SongModel song) =>
       simulatedMetadata[song.data]?['title']?.toString() ?? song.title;
+
+  /// Canciones en el mismo orden que la lista de Inicio.
+  List<SongModel> _songsByTitle() {
+    final keyed = [for (final song in songs) (key: titleSortKey(displayTitle(song)), song: song)]
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return [for (final item in keyed) item.song];
+  }
 
   /// Un resultado de YouTube Music solo se acepta si el título coincide y el
   /// artista está respaldado por lo que ya sabemos del archivo: el artista
@@ -600,7 +651,7 @@ class AudioManager extends ChangeNotifier {
         // Mostrar las portadas conforme llegan (de 5 en 5).
         if (++coversSinceNotify >= 5) {
           coversSinceNotify = 0;
-          notifyListeners();
+          _notifyLibraryChanged();
         }
       }
       return true;
@@ -608,8 +659,7 @@ class AudioManager extends ChangeNotifier {
 
     // Mismo orden que la lista de Inicio (alfabético), para que las portadas
     // de lo que el usuario ve primero lleguen primero.
-    final pending = songs.toList()
-      ..sort((a, b) => displayTitle(a).toLowerCase().compareTo(displayTitle(b).toLowerCase()));
+    final pending = _songsByTitle();
 
     // Varias búsquedas en paralelo: una por una, 7000 canciones tardan horas.
     int nextIndex = 0;
@@ -640,7 +690,7 @@ class AudioManager extends ChangeNotifier {
     if (registryChanged) {
       final file = File('${docDir.path}/metadata_registry.json');
       await file.writeAsString(jsonEncode(simulatedMetadata));
-      notifyListeners();
+      _notifyLibraryChanged();
       print("Sincronización de portadas offline y actualización HD completada.");
     }
   }
@@ -655,7 +705,7 @@ class AudioManager extends ChangeNotifier {
         print("Error saving hidden songs: $e");
       }
       songs.removeWhere((s) => s.data == path);
-      notifyListeners();
+      _notifyLibraryChanged();
     }
   }
 
@@ -673,7 +723,8 @@ class AudioManager extends ChangeNotifier {
     }
   }
 
-  Future<void> deleteSong(String path) async {
+  /// Devuelve false si el archivo no se pudo borrar (igual se quita de la lista).
+  Future<bool> deleteSong(String path) async {
     // Remove from the active queue/playlist first so playback doesn't reference a missing file.
     final queueIndex = queue.indexWhere((s) => s.data == path);
     if (queueIndex != -1) {
@@ -711,10 +762,13 @@ class AudioManager extends ChangeNotifier {
       }
     }
 
+    bool deleted = true;
     try {
       final file = File(path);
       if (await file.exists()) {
+        deleted = false;
         await file.delete();
+        deleted = true;
         // Notify MediaStore so it drops the row for the deleted file; otherwise
         // querySongs() keeps returning it (see on_audio_query's scanMedia docs).
         await audioQuery.scanMedia(path);
@@ -723,7 +777,8 @@ class AudioManager extends ChangeNotifier {
       print("Error deleting song file: $e");
     }
 
-    notifyListeners();
+    _notifyLibraryChanged();
+    return deleted;
   }
 
   Future<List<SongModel>> getHiddenSongModels() async {
