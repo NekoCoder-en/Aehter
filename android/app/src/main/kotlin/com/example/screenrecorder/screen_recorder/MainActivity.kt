@@ -356,7 +356,7 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
-    private fun transcodeToAacM4a(
+        private fun transcodeToAacM4a(
         extractor: MediaExtractor,
         inputFormat: MediaFormat,
         inputMime: String,
@@ -374,33 +374,29 @@ class MainActivity : AudioServiceActivity() {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
+            var currentSampleRate =
+                if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                    inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 48000
+            var currentChannels =
+                if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
+                    inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2) else 2
+
             fun ensureEncoderStarted(pcmFormat: MediaFormat): MediaCodec {
                 encoder?.let { return it }
-                val sampleRate = if (pcmFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                    pcmFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                } else if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                    inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                } else {
-                    48000
-                }
-                val channelCount = if (pcmFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                    pcmFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                } else if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                    inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                } else {
-                    2
-                }
-                val safeChannels = channelCount.coerceIn(1, 2)
+                val sampleRate = if (pcmFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                    pcmFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) else currentSampleRate
+                val channelCount = (if (pcmFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
+                    pcmFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else currentChannels).coerceIn(1, 2)
                 val safeBitrate = targetBitrate.coerceIn(48000, 256000)
 
                 val outFormat = MediaFormat.createAudioFormat(
                     MediaFormat.MIMETYPE_AUDIO_AAC,
                     sampleRate,
-                    safeChannels
+                    channelCount
                 ).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                     setInteger(MediaFormat.KEY_BIT_RATE, safeBitrate)
-                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144)
                 }
 
                 val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -416,69 +412,48 @@ class MainActivity : AudioServiceActivity() {
             val encInfo = MediaCodec.BufferInfo()
             var extractorDone = false
             var decoderDone = false
+            var eosSent = false
             var encoderDone = false
 
-            // Pending PCM chunk if decoder output buffer doesn't fit in one encoder input buffer
-            var pendingPcmBytes: ByteArray? = null
-            var pendingPcmOffset = 0
-            var pendingPcmPtsUs = 0L
-            var pendingPcmEos = false
-            var currentSampleRate = 48000
-            var currentChannels = 2
+            var pendingPcm: ByteArray? = null
+            var pendingOff = 0
+            var pendingPtsUs = 0L
+            var pendingEos = false
 
-            val deadlineMs = System.currentTimeMillis() + 90_000L
+            // 5 min de margen como red de seguridad; ya no debería tardar ni 15s.
+            val deadlineMs = System.currentTimeMillis() + 300_000L
 
             while (!encoderDone) {
                 if (System.currentTimeMillis() > deadlineMs) {
                     throw IllegalStateException("Audio transcode timed out")
                 }
+                var didWork = false
 
-                // 1. Feed extractor -> decoder
+                // 1) Extractor -> Decoder (sin bloquear)
                 if (!extractorDone) {
-                    val inBufIdx = decoder.dequeueInputBuffer(0)
-                    if (inBufIdx >= 0) {
-                        val inBuf = decoder.getInputBuffer(inBufIdx)!!
+                    val inIdx = decoder.dequeueInputBuffer(0)
+                    if (inIdx >= 0) {
+                        val inBuf = decoder.getInputBuffer(inIdx)!!
                         inBuf.clear()
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        if (sampleSize < 0) {
-                            decoder.queueInputBuffer(inBufIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        val n = extractor.readSampleData(inBuf, 0)
+                        if (n < 0) {
+                            decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             extractorDone = true
                         } else {
-                            val pts = extractor.sampleTime.coerceAtLeast(0L)
-                            decoder.queueInputBuffer(inBufIdx, 0, sampleSize, pts, 0)
+                            decoder.queueInputBuffer(
+                                inIdx, 0, n, extractor.sampleTime.coerceAtLeast(0L), 0
+                            )
                             extractor.advance()
                         }
+                        didWork = true
                     }
                 }
 
-                // 2. Feed pending PCM or drain decoder -> encoder
-                if (pendingPcmBytes != null) {
-                    val enc = ensureEncoderStarted(decoder.outputFormat)
-                    val encInIdx = enc.dequeueInputBuffer(2000)
-                    if (encInIdx >= 0) {
-                        val encInBuf = enc.getInputBuffer(encInIdx)!!
-                        encInBuf.clear()
-                        val remaining = pendingPcmBytes!!.size - pendingPcmOffset
-                        val toCopy = minOf(remaining, encInBuf.remaining())
-                        encInBuf.put(pendingPcmBytes!!, pendingPcmOffset, toCopy)
-                        pendingPcmOffset += toCopy
-                        val isLastChunk = pendingPcmOffset >= pendingPcmBytes!!.size
-                        val flags = if (isLastChunk && pendingPcmEos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
-                        enc.queueInputBuffer(encInIdx, 0, toCopy, pendingPcmPtsUs, flags)
-
-                        val bytesPerSec = (currentSampleRate * currentChannels * 2).coerceAtLeast(1)
-                        pendingPcmPtsUs += (toCopy * 1_000_000L) / bytesPerSec
-
-                        if (isLastChunk) {
-                            if (pendingPcmEos) decoderDone = true
-                            pendingPcmBytes = null
-                            pendingPcmOffset = 0
-                        }
-                    }
-                } else if (!decoderDone) {
-                    val decOutIdx = decoder.dequeueOutputBuffer(decInfo, 2000)
+                // 2) Decoder -> buffer PCM pendiente (libera SIEMPRE el buffer)
+                if (pendingPcm == null && !decoderDone) {
+                    val outIdx = decoder.dequeueOutputBuffer(decInfo, 0)
                     when {
-                        decOutIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val fmt = decoder.outputFormat
                             if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                                 currentSampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -487,59 +462,113 @@ class MainActivity : AudioServiceActivity() {
                                 currentChannels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
                             }
                             ensureEncoderStarted(fmt)
+                            didWork = true
                         }
-                        decOutIdx >= 0 -> {
+                        outIdx >= 0 -> {
                             val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                            val decOutBuf = decoder.getOutputBuffer(decOutIdx)
-                            if (decOutBuf != null && decInfo.size > 0) {
-                                decOutBuf.position(decInfo.offset)
-                                decOutBuf.limit(decInfo.offset + decInfo.size)
-                                val pcm = ByteArray(decInfo.size)
-                                decOutBuf.get(pcm)
-                                pendingPcmBytes = pcm
-                                pendingPcmOffset = 0
-                                pendingPcmPtsUs = decInfo.presentationTimeUs.coerceAtLeast(0L)
-                                pendingPcmEos = isEos
-                            } else if (isEos) {
-                                val enc = ensureEncoderStarted(inputFormat)
-                                val encInIdx = enc.dequeueInputBuffer(10_000)
-                                if (encInIdx >= 0) {
-                                    enc.queueInputBuffer(encInIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                    decoderDone = true
+                            if (decInfo.size > 0) {
+                                val buf = decoder.getOutputBuffer(outIdx)
+                                if (buf != null) {
+                                    buf.limit(decInfo.offset + decInfo.size)
+                                    buf.position(decInfo.offset)
+                                    val pcm = ByteArray(decInfo.size)
+                                    buf.get(pcm)
+                                    pendingPcm = pcm
+                                    pendingOff = 0
+                                    pendingPtsUs = decInfo.presentationTimeUs.coerceAtLeast(0L)
+                                    pendingEos = isEos
                                 }
                             }
-                            decoder.releaseOutputBuffer(decOutIdx, false)
+                            decoder.releaseOutputBuffer(outIdx, false)
+                            if (isEos) {
+                                // EOS ya consumido del decoder: NUNCA volver a pedirle salida.
+                                decoderDone = true
+                                if (pendingPcm == null) {
+                                    pendingEos = true
+                                    // Enviamos el EOS sin datos en el paso 3.
+                                    pendingPcm = ByteArray(0)
+                                }
+                            }
+                            didWork = true
                         }
                     }
                 }
 
-                // 3. Drain encoder -> muxer
+                // 3) Buffer PCM pendiente -> Encoder (non-blocking)
+                val pcm = pendingPcm
+                if (pcm != null && pendingEos && pcm.isEmpty() && pendingOff == 0) {
+                    // Caso EOS puro (sin PCM)
+                    val enc = ensureEncoderStarted(inputFormat)
+                    val encInIdx = enc.dequeueInputBuffer(0)
+                    if (encInIdx >= 0) {
+                        enc.queueInputBuffer(encInIdx, 0, 0, pendingPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        eosSent = true
+                        pendingPcm = null
+                        pendingEos = false
+                        didWork = true
+                    }
+                } else if (pcm != null) {
+                    val enc = ensureEncoderStarted(inputFormat)
+                    val encInIdx = enc.dequeueInputBuffer(0)
+                    if (encInIdx >= 0) {
+                        val encInBuf = enc.getInputBuffer(encInIdx)!!
+                        encInBuf.clear()
+                        val remaining = pcm.size - pendingOff
+                        val toCopy = minOf(remaining, encInBuf.remaining())
+                        if (toCopy > 0) encInBuf.put(pcm, pendingOff, toCopy)
+                        pendingOff += toCopy
+                        val isLastChunk = pendingOff >= pcm.size
+                        val flags = if (isLastChunk && pendingEos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
+                        enc.queueInputBuffer(encInIdx, 0, toCopy, pendingPtsUs, flags)
+
+                        val bytesPerSec = (currentSampleRate * currentChannels * 2).coerceAtLeast(1)
+                        pendingPtsUs += (toCopy * 1_000_000L) / bytesPerSec
+
+                        if (isLastChunk) {
+                            if (pendingEos) eosSent = true
+                            pendingPcm = null
+                            pendingOff = 0
+                        }
+                        didWork = true
+                    }
+                }
+
+                // 4) Encoder -> muxer (drena TODOS los buffers disponibles)
                 val enc = encoder
                 if (enc != null) {
-                    val encOutIdx = enc.dequeueOutputBuffer(encInfo, 2000)
-                    when {
-                        encOutIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            if (!muxerStarted) {
-                                muxerTrack = muxer.addTrack(enc.outputFormat)
-                                muxer.start()
-                                muxerStarted = true
+                    while (true) {
+                        val outIdx = enc.dequeueOutputBuffer(encInfo, 0)
+                        when {
+                            outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> break
+                            outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                if (!muxerStarted) {
+                                    muxerTrack = muxer.addTrack(enc.outputFormat)
+                                    muxer.start()
+                                    muxerStarted = true
+                                    didWork = true
+                                }
                             }
-                        }
-                        encOutIdx >= 0 -> {
-                            val isConfig = (encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                            if (!isConfig && encInfo.size > 0 && muxerStarted) {
-                                val encOutBuf = enc.getOutputBuffer(encOutIdx)!!
-                                encOutBuf.position(encInfo.offset)
-                                encOutBuf.limit(encInfo.offset + encInfo.size)
-                                muxer.writeSampleData(muxerTrack, encOutBuf, encInfo)
+                            outIdx >= 0 -> {
+                                val isConfig = (encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                                val outBuf = enc.getOutputBuffer(outIdx)
+                                if (!isConfig && encInfo.size > 0 && muxerStarted && outBuf != null) {
+                                    outBuf.limit(encInfo.offset + encInfo.size)
+                                    outBuf.position(encInfo.offset)
+                                    muxer.writeSampleData(muxerTrack, outBuf, encInfo)
+                                }
+                                enc.releaseOutputBuffer(outIdx, false)
+                                didWork = true
+                                if (encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                                    encoderDone = true
+                                    break
+                                }
                             }
-                            if ((encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                encoderDone = true
-                            }
-                            enc.releaseOutputBuffer(encOutIdx, false)
                         }
                     }
                 }
+
+                // Solo cede CPU cuando de verdad no hubo nada que hacer.
+                if (!didWork) Thread.sleep(1)
             }
 
             if (muxerStarted) {

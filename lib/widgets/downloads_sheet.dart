@@ -1,3 +1,4 @@
+/* lib/widgets/downloads_sheet.dart */
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -288,20 +289,20 @@ class _Cover extends StatelessWidget {
       child: source == null || source.isEmpty
           ? placeholder
           : source.startsWith('file://')
-              ? Image.file(
-                  File(source.replaceFirst('file://', '')),
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stack) => placeholder,
-                )
-              : CachedNetworkImage(
-                  imageUrl: source,
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
-                  errorWidget: (context, url, error) => placeholder,
-                ),
+          ? Image.file(
+              File(source.replaceFirst('file://', '')),
+              width: 40,
+              height: 40,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stack) => placeholder,
+            )
+          : CachedNetworkImage(
+              imageUrl: source,
+              width: 40,
+              height: 40,
+              fit: BoxFit.cover,
+              errorWidget: (context, url, error) => placeholder,
+            ),
     );
   }
 }

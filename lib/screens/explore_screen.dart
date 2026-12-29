@@ -1,3 +1,4 @@
+/* lib/screens/explore_screen.dart */
 import 'dart:async';
 import 'dart:io';
 
@@ -52,8 +53,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
     super.initState();
     _ensureYtmInitialized();
     AudioManager().addListener(_onAudioManagerChanged);
-    _playerStateSub =
-        AudioManager().audioPlayer.playerStateStream.listen((state) {
+    _playerStateSub = AudioManager().audioPlayer.playerStateStream.listen((
+      state,
+    ) {
       if (state.processingState == ProcessingState.completed &&
           _previewingId != null &&
           mounted) {
@@ -73,12 +75,15 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   Future<void> _ensureYtmInitialized() async {
     if (_ytmReady) return;
-    await (_ytmInitFuture ??= _ytm.initialize().then((_) {
-      _ytmReady = true;
-    }).catchError((e) {
-      _ytmInitFuture = null;
-      debugPrint('Error inicializando YTMusic: $e');
-    }));
+    await (_ytmInitFuture ??= _ytm
+        .initialize()
+        .then((_) {
+          _ytmReady = true;
+        })
+        .catchError((e) {
+          _ytmInitFuture = null;
+          debugPrint('Error inicializando YTMusic: $e');
+        }));
   }
 
   Future<void> _togglePreview(Map<String, dynamic> songData) async {
@@ -168,11 +173,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
     String ext = 'm4a';
     int maxPreviewBytes = 320 * 1024;
 
-    final mp4Audio = manifest.audioOnly
-        .where((s) => s.container == StreamContainer.mp4)
-        .toList()
-      ..sort(
-          (a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+    final mp4Audio =
+        manifest.audioOnly
+            .where((s) => s.container == StreamContainer.mp4)
+            .toList()
+          ..sort(
+            (a, b) =>
+                a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
+          );
 
     if (mp4Audio.isNotEmpty) {
       streamInfo = mp4Audio.first;
@@ -182,16 +190,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
       maxPreviewBytes = (bytesPerSec * 35).clamp(240 * 1024, 800 * 1024);
     } else if (manifest.audioOnly.isNotEmpty) {
       final webmAudio = manifest.audioOnly.toList()
-        ..sort((a, b) =>
-            a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+        ..sort(
+          (a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
+        );
       streamInfo = webmAudio.first;
       ext = streamInfo.container.name;
       final bytesPerSec = (streamInfo.bitrate.bitsPerSecond / 8).round();
       maxPreviewBytes = (bytesPerSec * 35).clamp(240 * 1024, 800 * 1024);
     } else if (manifest.muxed.isNotEmpty) {
       final muxed = manifest.muxed.toList()
-        ..sort((a, b) =>
-            a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+        ..sort(
+          (a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
+        );
       streamInfo = muxed.first;
       ext = streamInfo.container.name;
       maxPreviewBytes = 1400 * 1024;
@@ -254,7 +264,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
           songs = res[0] as List<ytmusic.SongDetailed>;
           videos = res[1] as List<ytmusic.VideoDetailed>;
         } catch (e) {
-          debugPrint('YTM searchSongs/searchVideos falló, usando respaldo YT: $e');
+          debugPrint(
+            'YTM searchSongs/searchVideos falló, usando respaldo YT: $e',
+          );
         }
 
         final List<Map<String, dynamic>> parsedResults = [];
@@ -266,11 +278,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
             'id': res.videoId,
             'title': res.name,
             'author': res.artist.name,
-            'duration':
-                res.duration != null ? Duration(seconds: res.duration!) : null,
+            'duration': res.duration != null
+                ? Duration(seconds: res.duration!)
+                : null,
             'thumbnail': res.thumbnails.isNotEmpty
-                ? res.thumbnails.last.url
-                    .replaceFirst(RegExp(r'=w\d+-h\d+.*'), '=w1080-h1080')
+                ? res.thumbnails.last.url.replaceFirst(
+                    RegExp(r'=w\d+-h\d+.*'),
+                    '=w1080-h1080',
+                  )
                 : 'https://i.ytimg.com/vi/${res.videoId}/hqdefault.jpg',
             'type': 'song',
           });
@@ -282,11 +297,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
             'id': res.videoId,
             'title': res.name,
             'author': res.artist.name,
-            'duration':
-                res.duration != null ? Duration(seconds: res.duration!) : null,
+            'duration': res.duration != null
+                ? Duration(seconds: res.duration!)
+                : null,
             'thumbnail': res.thumbnails.isNotEmpty
-                ? res.thumbnails.last.url
-                    .replaceFirst(RegExp(r'=w\d+-h\d+.*'), '=w1080-h1080')
+                ? res.thumbnails.last.url.replaceFirst(
+                    RegExp(r'=w\d+-h\d+.*'),
+                    '=w1080-h1080',
+                  )
                 : 'https://i.ytimg.com/vi/${res.videoId}/hqdefault.jpg',
             'type': 'video',
           });
@@ -328,15 +346,15 @@ class _ExploreScreenState extends State<ExploreScreen> {
     VideoQualityOption option,
   ) {
     context.read<DownloadManager>().addVideoDownload(
-          songData['id'] as String,
-          songData['title'] as String,
-          artworkUrl: songData['thumbnail'] as String?,
-          artistName: songData['author'] as String?,
-          itag: option.videoItag,
-          audioItag: option.audioItag,
-          isMuxed: option.isMuxed,
-          qualityLabel: option.qualityLabel,
-        );
+      songData['id'] as String,
+      songData['title'] as String,
+      artworkUrl: songData['thumbnail'] as String?,
+      artistName: songData['author'] as String?,
+      itag: option.videoItag,
+      audioItag: option.audioItag,
+      isMuxed: option.isMuxed,
+      qualityLabel: option.qualityLabel,
+    );
     AppToast.show(
       context,
       'Descargando video (${option.qualityLabel}): ${songData['title']}',
@@ -350,15 +368,15 @@ class _ExploreScreenState extends State<ExploreScreen> {
     AudioQualityOption option,
   ) {
     context.read<DownloadManager>().addDownload(
-          songData['id'] as String,
-          songData['title'] as String,
-          artworkUrl: songData['thumbnail'] as String?,
-          artistName: songData['author'] as String?,
-          albumName: songData['album'] as String?,
-          itag: option.itag,
-          targetBitrate: option.bitrateBps,
-          qualityLabel: option.label,
-        );
+      songData['id'] as String,
+      songData['title'] as String,
+      artworkUrl: songData['thumbnail'] as String?,
+      artistName: songData['author'] as String?,
+      albumName: songData['album'] as String?,
+      itag: option.itag,
+      targetBitrate: option.bitrateBps,
+      qualityLabel: option.label,
+    );
     AppToast.show(
       context,
       'Descargando audio (${option.label}): ${songData['title']}',
@@ -467,6 +485,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           }
 
                           if (snapshot.hasError || !snapshot.hasData) {
+                            final blocked =
+                                snapshot.error is YoutubeBlockedException;
                             return Padding(
                               padding: const EdgeInsets.all(24.0),
                               child: Column(
@@ -479,8 +499,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                   ),
                                   const SizedBox(height: 12),
                                   Text(
-                                    snapshot.error is YoutubeBlockedException
-                                        ? snapshot.error.toString()
+                                    blocked
+                                        ? 'YouTube limitó la conexión para cargar las calidades. Puedes intentar una descarga directa desde Internet Archive:'
                                         : 'No se pudieron cargar las calidades disponibles.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
@@ -488,25 +508,120 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 16),
-                                  OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: AppColors.primary,
-                                      side: const BorderSide(
-                                        color: AppColors.primary,
+                                  Wrap(
+                                    spacing: 12,
+                                    runSpacing: 10,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: AppColors.primary,
+                                          side: const BorderSide(
+                                            color: AppColors.primary,
+                                          ),
+                                        ),
+                                        onPressed: () {
+                                          setSheetState(() {
+                                            manifestFuture = _ytStreams
+                                                .getManifest(
+                                                  songData['id'] as String,
+                                                  title:
+                                                      songData['title']
+                                                          as String?,
+                                                  artist:
+                                                      songData['author']
+                                                          as String?,
+                                                  forceRefresh: true,
+                                                );
+                                          });
+                                        },
+                                        icon: const Icon(
+                                          Icons.refresh,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Reintentar'),
                                       ),
-                                    ),
-                                    onPressed: () {
-                                      setSheetState(() {
-                                        manifestFuture = _ytStreams.getManifest(
-                                          songData['id'] as String,
-                                          title: songData['title'] as String?,
-                                          artist: songData['author'] as String?,
-                                          forceRefresh: true,
-                                        );
-                                      });
-                                    },
-                                    icon: const Icon(Icons.refresh, size: 18),
-                                    label: const Text('Reintentar'),
+                                      if (blocked)
+                                        FilledButton.icon(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: AppColors.primary,
+                                            foregroundColor: Colors.black,
+                                          ),
+                                          onPressed: () {
+                                            Navigator.pop(sheetContext);
+                                            context
+                                                .read<DownloadManager>()
+                                                .addDownload(
+                                                  songData['id'] as String,
+                                                  songData['title'] as String,
+                                                  artworkUrl:
+                                                      songData['thumbnail']
+                                                          as String?,
+                                                  artistName:
+                                                      songData['author']
+                                                          as String?,
+                                                  albumName:
+                                                      songData['album']
+                                                          as String?,
+                                                  qualityLabel:
+                                                      'Internet Archive',
+                                                );
+                                            AppToast.show(
+                                              context,
+                                              'Buscando en Internet Archive: ${songData['title']}',
+                                              type: AppToastType.success,
+                                              duration: const Duration(
+                                                seconds: 3,
+                                              ),
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.bolt,
+                                            size: 18,
+                                          ),
+                                          label: const Text(
+                                            'Descargar audio directo',
+                                          ),
+                                        ),
+                                      if (blocked)
+                                        OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: AppColors.primary,
+                                            side: const BorderSide(
+                                              color: AppColors.primary,
+                                            ),
+                                          ),
+                                          onPressed: () {
+                                            Navigator.pop(sheetContext);
+                                            context
+                                                .read<DownloadManager>()
+                                                .addVideoDownload(
+                                                  songData['id'] as String,
+                                                  songData['title'] as String,
+                                                  artworkUrl:
+                                                      songData['thumbnail']
+                                                          as String?,
+                                                  artistName:
+                                                      songData['author']
+                                                          as String?,
+                                                  qualityLabel:
+                                                      'Internet Archive',
+                                                );
+                                            AppToast.show(
+                                              context,
+                                              'Buscando video en Internet Archive: ${songData['title']}',
+                                              type: AppToastType.success,
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.video_file_outlined,
+                                            size: 18,
+                                          ),
+                                          label: const Text(
+                                            'Descargar video directo',
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -514,10 +629,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           }
 
                           final manifest = snapshot.data!;
-                          final audioOptions =
-                              _ytStreams.getAudioQualityOptions(manifest);
-                          final videoOptions =
-                              _ytStreams.getVideoQualityOptions(manifest);
+                          final audioOptions = _ytStreams
+                              .getAudioQualityOptions(manifest);
+                          final videoOptions = _ytStreams
+                              .getVideoQualityOptions(manifest);
 
                           return SingleChildScrollView(
                             padding: const EdgeInsets.only(bottom: 16),
@@ -561,8 +676,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                     (opt) => ListTile(
                                       contentPadding:
                                           const EdgeInsets.symmetric(
-                                        horizontal: 20,
-                                      ),
+                                            horizontal: 20,
+                                          ),
                                       leading: const FaIcon(
                                         FontAwesomeIcons.music,
                                         color: AppColors.primary,
@@ -642,8 +757,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                     return ListTile(
                                       contentPadding:
                                           const EdgeInsets.symmetric(
-                                        horizontal: 20,
-                                      ),
+                                            horizontal: 20,
+                                          ),
                                       leading: const FaIcon(
                                         FontAwesomeIcons.video,
                                         color: Colors.white70,
@@ -663,9 +778,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                             Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
-                                                horizontal: 6,
-                                                vertical: 2,
-                                              ),
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
                                               decoration: BoxDecoration(
                                                 color: AppColors.primary
                                                     .withValues(alpha: 0.18),
@@ -680,8 +795,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                                 opt.height >= 2160
                                                     ? '4K'
                                                     : opt.height >= 1440
-                                                        ? '2K'
-                                                        : 'HD',
+                                                    ? '2K'
+                                                    : 'HD',
                                                 style: const TextStyle(
                                                   color: AppColors.primary,
                                                   fontSize: 10,
@@ -790,17 +905,20 @@ class _ExploreScreenState extends State<ExploreScreen> {
     final query = '${songData['author'] ?? ''} $title'.trim();
     try {
       await _ensureYtmInitialized();
-      final results = (await _ytm.searchSongs(query))
-          .where((r) => r.videoId.isNotEmpty)
-          .toList();
+      final results = (await _ytm.searchSongs(
+        query,
+      )).where((r) => r.videoId.isNotEmpty).toList();
       final expected = songData['duration'] as Duration?;
-      final match = (expected == null
+      final match =
+          (expected == null
               ? null
               : results
-                  .where((r) =>
-                      r.duration != null &&
-                      (r.duration! - expected.inSeconds).abs() <= 5)
-                  .firstOrNull) ??
+                    .where(
+                      (r) =>
+                          r.duration != null &&
+                          (r.duration! - expected.inSeconds).abs() <= 5,
+                    )
+                    .firstOrNull) ??
           results.firstOrNull;
       if (match != null) {
         songData['id'] = match.videoId;
@@ -977,19 +1095,19 @@ class _ExploreScreenState extends State<ExploreScreen> {
       tooltip: failed
           ? 'Reintentar las que fallaron'
           : completed
-              ? 'Álbum descargado'
-              : 'Descargar álbum',
+          ? 'Álbum descargado'
+          : 'Descargar álbum',
       icon: FaIcon(
         failed
             ? FontAwesomeIcons.triangleExclamation
             : completed
-                ? FontAwesomeIcons.check
-                : FontAwesomeIcons.download,
+            ? FontAwesomeIcons.check
+            : FontAwesomeIcons.download,
         color: failed
             ? Colors.redAccent
             : completed
-                ? AppColors.primary
-                : Colors.white,
+            ? AppColors.primary
+            : Colors.white,
         size: 20,
       ),
       onPressed: () => _downloadAlbum(album),
@@ -1058,16 +1176,16 @@ class _ExploreScreenState extends State<ExploreScreen> {
             allDownloaded
                 ? Icons.check
                 : failed > 0
-                    ? Icons.refresh
-                    : Icons.download_rounded,
+                ? Icons.refresh
+                : Icons.download_rounded,
             size: 20,
           ),
           label: Text(
             allDownloaded
                 ? 'Álbum descargado'
                 : failed > 0
-                    ? 'Reintentar $failed con error'
-                    : 'Descargar álbum (${_albumTracks.length})',
+                ? 'Reintentar $failed con error'
+                : 'Descargar álbum (${_albumTracks.length})',
           ),
         ),
       ),
@@ -1133,32 +1251,32 @@ class _ExploreScreenState extends State<ExploreScreen> {
                   child: CircularProgressIndicator(color: AppColors.primary),
                 )
               : _albumTracks.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'No se pudieron cargar las canciones',
-                            style: TextStyle(color: Colors.grey.shade500),
-                          ),
-                          const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppColors.primary,
-                              side: const BorderSide(color: AppColors.primary),
-                            ),
-                            onPressed: () => _openAlbum(album),
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text('Reintentar'),
-                          ),
-                        ],
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'No se pudieron cargar las canciones',
+                        style: TextStyle(color: Colors.grey.shade500),
                       ),
-                    )
-                  : ListView.builder(
-                      itemCount: _albumTracks.length,
-                      itemBuilder: (context, index) =>
-                          _buildSongTile(context, _albumTracks[index]),
-                    ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          side: const BorderSide(color: AppColors.primary),
+                        ),
+                        onPressed: () => _openAlbum(album),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Reintentar'),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: _albumTracks.length,
+                  itemBuilder: (context, index) =>
+                      _buildSongTile(context, _albumTracks[index]),
+                ),
         ),
       ],
     );
@@ -1167,12 +1285,12 @@ class _ExploreScreenState extends State<ExploreScreen> {
   /// Fila de canción: vista previa, progreso, reintento y descarga. La usan
   /// los resultados de búsqueda y las pistas de un álbum.
   Widget _buildSongTile(BuildContext context, Map<String, dynamic> songData) {
-    final downloadManager =
-        context.watch<DownloadManager>();
+    final downloadManager = context.watch<DownloadManager>();
 
     final activeTask = downloadManager.taskFor(songData['id'] as String);
     final isDownloading = activeTask != null && activeTask.isActive;
-    final isDownloaded = activeTask?.isCompleted == true ||
+    final isDownloaded =
+        activeTask?.isCompleted == true ||
         downloadManager.isAudioDownloaded(
           songData['id'] as String,
           title: songData['title'] as String?,
@@ -1180,13 +1298,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
         );
 
     final isVideo = songData['type'] == 'video';
-    final isPreviewing =
-        _previewingId == songData['id'];
-    final isPreviewLoading =
-        isPreviewing && _previewLoading;
-    final formattedDur = _formatDuration(
-      songData['duration'] as Duration?,
-    );
+    final isPreviewing = _previewingId == songData['id'];
+    final isPreviewLoading = isPreviewing && _previewLoading;
+    final formattedDur = _formatDuration(songData['duration'] as Duration?);
     final subtitleText = formattedDur.isNotEmpty
         ? '${songData['author']} • $formattedDur'
         : '${songData['author']}';
@@ -1217,16 +1331,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 color: Colors.black.withValues(
                   alpha: isPreviewing ? 0.45 : 0.25,
                 ),
-                borderRadius:
-                    BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(4),
               ),
               child: Center(
                 child: isPreviewLoading
                     ? const SizedBox(
                         width: 20,
                         height: 20,
-                        child:
-                            CircularProgressIndicator(
+                        child: CircularProgressIndicator(
                           strokeWidth: 2,
                           color: Colors.white,
                         ),
@@ -1257,10 +1369,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
         songData['title'] as String,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 14,
-        ),
+        style: const TextStyle(color: Colors.white, fontSize: 14),
       ),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4.0),
@@ -1268,40 +1377,37 @@ class _ExploreScreenState extends State<ExploreScreen> {
           subtitleText,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: Colors.grey.shade500,
-            fontSize: 12,
-          ),
+          style: TextStyle(color: Colors.grey.shade500, fontSize: 12),
         ),
       ),
       trailing: isDownloading
           ? InkWell(
               customBorder: const CircleBorder(),
               onTap: () => DownloadsSheet.show(context),
-              child: _buildProgressRing(activeTask?.progress ?? 0),
+              child: _buildProgressRing(activeTask.progress),
             )
           : activeTask?.hasError == true
-              ? IconButton(
-                  icon: const FaIcon(
-                    FontAwesomeIcons.triangleExclamation,
-                    color: Colors.redAccent,
-                    size: 20,
-                  ),
-                  tooltip: 'Error al descargar, toca para reintentar',
-                  onPressed: () => downloadManager.retry(activeTask!),
-                )
-              : IconButton(
-                  // Ya descargada se puede volver a bajar en otra calidad.
-                  tooltip: isDownloaded ? 'Ya descargada' : 'Descargar',
-                  icon: FaIcon(
-                    isDownloaded
-                        ? FontAwesomeIcons.check
-                        : FontAwesomeIcons.download,
-                    color: isDownloaded ? AppColors.primary : Colors.white,
-                    size: 20,
-                  ),
-                  onPressed: () => _showDownloadOptions(songData),
-                ),
+          ? IconButton(
+              icon: const FaIcon(
+                FontAwesomeIcons.triangleExclamation,
+                color: Colors.redAccent,
+                size: 20,
+              ),
+              tooltip: 'Error al descargar, toca para reintentar',
+              onPressed: () => downloadManager.retry(activeTask!),
+            )
+          : IconButton(
+              // Ya descargada se puede volver a bajar en otra calidad.
+              tooltip: isDownloaded ? 'Ya descargada' : 'Descargar',
+              icon: FaIcon(
+                isDownloaded
+                    ? FontAwesomeIcons.check
+                    : FontAwesomeIcons.download,
+                color: isDownloaded ? AppColors.primary : Colors.white,
+                size: 20,
+              ),
+              onPressed: () => _showDownloadOptions(songData),
+            ),
     );
   }
 
@@ -1355,8 +1461,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       backgroundColor: !_searchAlbumsMode
                           ? AppColors.primary
                           : Colors.grey.shade900,
-                      foregroundColor:
-                          !_searchAlbumsMode ? Colors.black : Colors.white,
+                      foregroundColor: !_searchAlbumsMode
+                          ? Colors.black
+                          : Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -1384,8 +1491,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       backgroundColor: _searchAlbumsMode
                           ? AppColors.primary
                           : Colors.grey.shade900,
-                      foregroundColor:
-                          _searchAlbumsMode ? Colors.black : Colors.white,
+                      foregroundColor: _searchAlbumsMode
+                          ? Colors.black
+                          : Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -1458,88 +1566,85 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     child: CircularProgressIndicator(color: AppColors.primary),
                   )
                 : _openedAlbum != null
-                    ? _buildOpenedAlbum(_openedAlbum!)
-                    : (_searchAlbumsMode
-                        ? _albumResults.isEmpty
-                        : _searchResults.isEmpty)
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            FaIcon(
-                              _searchAlbumsMode
-                                  ? FontAwesomeIcons.compactDisc
-                                  : FontAwesomeIcons.music,
-                              size: 64,
-                              color: Colors.grey.shade800,
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              _searchAlbumsMode
-                                  ? 'Busca álbumes completos'
-                                  : 'Busca música para descargar',
-                              style: TextStyle(
-                                color: Colors.grey.shade600,
-                                fontSize: 16,
-                              ),
-                            ),
-                          ],
+                ? _buildOpenedAlbum(_openedAlbum!)
+                : (_searchAlbumsMode
+                      ? _albumResults.isEmpty
+                      : _searchResults.isEmpty)
+                ? Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        FaIcon(
+                          _searchAlbumsMode
+                              ? FontAwesomeIcons.compactDisc
+                              : FontAwesomeIcons.music,
+                          size: 64,
+                          color: Colors.grey.shade800,
                         ),
-                      )
-                    : _searchAlbumsMode
-                        ? ListView.builder(
-                            itemCount: _albumResults.length,
-                            itemBuilder: (context, index) {
-                              final album = _albumResults[index];
-                              return ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 16.0,
-                                  vertical: 8.0,
-                                ),
-                                onTap: () => _openAlbum(album),
-                                leading: _buildCover(
-                                  album.artworkUrl,
-                                  size: 60,
-                                  icon: const FaIcon(
-                                    FontAwesomeIcons.compactDisc,
-                                    color: Colors.grey,
-                                    size: 24,
-                                  ),
-                                ),
-                                title: Text(
-                                  album.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                subtitle: Padding(
-                                  padding: const EdgeInsets.only(top: 4.0),
-                                  child: Text(
-                                    _albumSubtitle(album),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: Colors.grey.shade500,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                                trailing: _buildAlbumStatus(context, album),
-                              );
-                            },
-                          )
-                        : ListView.builder(
-                            itemCount: _searchResults.length,
-                            itemBuilder: (context, index) {
-                              return _buildSongTile(
-                                context,
-                                _searchResults[index],
-                              );
-                            },
+                        const SizedBox(height: 16),
+                        Text(
+                          _searchAlbumsMode
+                              ? 'Busca álbumes completos'
+                              : 'Busca música para descargar',
+                          style: TextStyle(
+                            color: Colors.grey.shade600,
+                            fontSize: 16,
                           ),
+                        ),
+                      ],
+                    ),
+                  )
+                : _searchAlbumsMode
+                ? ListView.builder(
+                    itemCount: _albumResults.length,
+                    itemBuilder: (context, index) {
+                      final album = _albumResults[index];
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16.0,
+                          vertical: 8.0,
+                        ),
+                        onTap: () => _openAlbum(album),
+                        leading: _buildCover(
+                          album.artworkUrl,
+                          size: 60,
+                          icon: const FaIcon(
+                            FontAwesomeIcons.compactDisc,
+                            color: Colors.grey,
+                            size: 24,
+                          ),
+                        ),
+                        title: Text(
+                          album.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: Padding(
+                          padding: const EdgeInsets.only(top: 4.0),
+                          child: Text(
+                            _albumSubtitle(album),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.grey.shade500,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        trailing: _buildAlbumStatus(context, album),
+                      );
+                    },
+                  )
+                : ListView.builder(
+                    itemCount: _searchResults.length,
+                    itemBuilder: (context, index) {
+                      return _buildSongTile(context, _searchResults[index]);
+                    },
+                  ),
           ),
 
           if (audioManager.currentSong != null) const MiniPlayer(),

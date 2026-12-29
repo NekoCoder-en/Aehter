@@ -1,10 +1,11 @@
+/* lib/services/download_service.dart */
 import 'dart:io';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:screen_recorder/services/audio_manager.dart';
+import 'package:screen_recorder/services/internet_archive_download_service.dart';
 import 'package:screen_recorder/services/lyrics_service.dart';
 import 'package:screen_recorder/services/youtube_stream_service.dart';
 import 'package:screen_recorder/utils/audio_tag_utils.dart';
@@ -28,6 +29,8 @@ class DownloadService {
   );
 
   final YouTubeStreamService _ytStreams = YouTubeStreamService();
+  final InternetArchiveDownloadService _archive =
+      InternetArchiveDownloadService();
 
   String _sanitizeFileName(String raw) {
     final cleaned = raw
@@ -54,7 +57,6 @@ class DownloadService {
       try {
         await existing.delete();
       } catch (_) {
-        // Archivo perteneciente a un UID anterior: buscar sufijo libre.
         int counter = 1;
         while (await File('${dir.path}/$baseName ($counter).$ext').exists()) {
           counter++;
@@ -77,8 +79,6 @@ class DownloadService {
     } catch (_) {}
   }
 
-  /// Si el usuario había eliminado esta canción y la vuelve a bajar, dejar de
-  /// ocultarla; si no, la descarga termina pero nunca aparece en Inicio.
   Future<void> _forgetDeleted(String path) async {
     final prefs = await SharedPreferences.getInstance();
     final deleted = prefs.getStringList('deleted_songs') ?? [];
@@ -97,9 +97,9 @@ class DownloadService {
     int? itag,
     int? targetBitrate,
     CancelToken? cancelToken,
+    bool tryDirectDownloadFallback = true,
   }) async {
     File? tempFile;
-    String? createdPath; // archivo final a medias, para borrarlo si algo falla
     try {
       debugPrint('Iniciando descarga de audio: $title (itag=$itag)');
       if (!await _requestPermissions(isVideo: false)) {
@@ -116,37 +116,45 @@ class DownloadService {
 
       StreamInfo? streamInfo;
       if (itag != null) {
-        streamInfo = manifest.audioOnly
-                .where((s) => s.tag == itag)
-                .firstOrNull ??
+        streamInfo =
+            manifest.audioOnly.where((s) => s.tag == itag).firstOrNull ??
             manifest.streams.where((s) => s.tag == itag).firstOrNull;
       }
       if (streamInfo == null && targetBitrate != null) {
         final audioOpts = _ytStreams.getAudioQualityOptions(manifest);
         if (audioOpts.isNotEmpty) {
-          audioOpts.sort((a, b) => (a.bitrateBps - targetBitrate)
-              .abs()
-              .compareTo((b.bitrateBps - targetBitrate).abs()));
+          audioOpts.sort(
+            (a, b) => (a.bitrateBps - targetBitrate).abs().compareTo(
+              (b.bitrateBps - targetBitrate).abs(),
+            ),
+          );
           streamInfo = audioOpts.first.streamInfo;
         }
       }
       if (streamInfo == null) {
-        final mp4Audio = manifest.audioOnly
-            .where((s) => s.container == StreamContainer.mp4)
-            .toList()
-          ..sort((a, b) =>
-              b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+        final mp4Audio =
+            manifest.audioOnly
+                .where((s) => s.container == StreamContainer.mp4)
+                .toList()
+              ..sort(
+                (a, b) =>
+                    b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
+              );
         if (mp4Audio.isNotEmpty) {
           streamInfo = mp4Audio.first;
         } else if (manifest.audioOnly.isNotEmpty) {
           final sorted = manifest.audioOnly.toList()
-            ..sort((a, b) =>
-                b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+            ..sort(
+              (a, b) =>
+                  b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
+            );
           streamInfo = sorted.first;
         } else if (manifest.muxed.isNotEmpty) {
           final sorted = manifest.muxed.toList()
-            ..sort((a, b) =>
-                b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+            ..sort(
+              (a, b) =>
+                  b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
+            );
           streamInfo = sorted.first;
         }
       }
@@ -173,11 +181,87 @@ class DownloadService {
       );
       _throwIfCancelled(cancelToken);
 
-      // La ruta final se prepara hasta tener el audio completo: hacerlo borra
-      // la copia anterior, y si la descarga fallara se perdería la canción.
-      // En álbumes se repiten títulos ("Intro", "Interlude"...): con el artista
-      // en el nombre no se borra la canción de otro álbum ya descargado.
-      final fileTitle = albumName != null &&
+      final totalBytes = streamInfo.size.totalBytes > 0
+          ? streamInfo.size.totalBytes
+          : 100;
+
+      return await _finalizeAudio(
+        sourceFile: tempFile,
+        videoId: videoId,
+        title: title,
+        artistName: artistName,
+        albumName: albumName,
+        artworkUrl: artworkUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+        sourceIsMp4: streamInfo.container == StreamContainer.mp4,
+        targetBitrate: targetBitrate,
+        totalBytes: totalBytes,
+      );
+    } on YoutubeBlockedException {
+      if (!tryDirectDownloadFallback) rethrow;
+      debugPrint(
+        'YouTube bloqueó la descarga, intentando Internet Archive: $title',
+      );
+      try {
+        final path = await _downloadAudioViaArchive(
+          videoId: videoId,
+          title: title,
+          artistName: artistName,
+          albumName: albumName,
+          artworkUrl: artworkUrl,
+          targetBitrate: targetBitrate,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
+        if (path != null) return path;
+        throw const InternetArchiveDownloadException(
+          'No se pudo guardar el audio de Internet Archive',
+        );
+      } on DownloadCancelledException {
+        rethrow;
+      } catch (e) {
+        _throwIfCancelled(cancelToken);
+        final message = e is InternetArchiveDownloadException
+            ? e.message
+            : '$e';
+        throw InternetArchiveDownloadException(
+          'Descarga directa de Internet Archive: $message',
+        );
+      }
+    } catch (e, stacktrace) {
+      _throwIfCancelled(cancelToken);
+      debugPrint('Error en descarga de audio: $e\n$stacktrace');
+      return null;
+    } finally {
+      if (tempFile != null) {
+        try {
+          if (await tempFile.exists()) await tempFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Toma un archivo de audio ya descargado (de YouTube o Internet Archive),
+  /// lo convierte a M4A, le pone etiquetas/portada, lo registra en
+  /// AudioManager y notifica a Android. Devuelve la ruta final o null.
+  Future<String?> _finalizeAudio({
+    required File sourceFile,
+    required String videoId,
+    required String title,
+    required String? artistName,
+    required String? albumName,
+    required String? artworkUrl,
+    required void Function(int, int) onProgress,
+    CancelToken? cancelToken,
+    required bool sourceIsMp4,
+    int? targetBitrate,
+    int totalBytes = 100,
+  }) async {
+    String? createdPath;
+    try {
+      final fileTitle =
+          albumName != null &&
               artistName != null &&
               artistName.trim().isNotEmpty
           ? '${artistName.trim()} - $title'
@@ -189,33 +273,28 @@ class DownloadService {
       }
       createdPath = finalSavePath;
 
-      // Convertir o remuxear a un archivo .m4a estándar (no fragmentado) para
-      // garantizar compatibilidad con etiquetas, portadas y reproductores.
       try {
         await _ytStreams.convertToM4a(
-          inputPath: tempPath,
+          inputPath: sourceFile.path,
           outputPath: finalSavePath,
           bitrate: targetBitrate ?? 128000,
         );
       } catch (e) {
         debugPrint('convertToM4a falló, usando copia directa si es MP4: $e');
-        if (streamInfo.container == StreamContainer.mp4) {
-          await tempFile.copy(finalSavePath);
+        if (sourceIsMp4) {
+          await sourceFile.copy(finalSavePath);
         } else {
           rethrow;
         }
       }
 
       _throwIfCancelled(cancelToken);
-      createdPath = null; // audio completo: si falla algo después, se conserva
+      createdPath = null;
 
-      final totalBytes = streamInfo.size.totalBytes > 0
-          ? streamInfo.size.totalBytes
-          : 100;
       onProgress((totalBytes * 0.95).round(), totalBytes);
 
-      // Preparar metadatos de artista y título limpios.
-      String artist = (artistName != null &&
+      String artist =
+          (artistName != null &&
               artistName.trim().isNotEmpty &&
               !RegExp(r'^\d+:\d+$').hasMatch(artistName.trim()))
           ? artistName.trim()
@@ -228,7 +307,6 @@ class DownloadService {
         songTitle = parts.sublist(1).join(' - ').trim();
       }
 
-      // Descargar la portada HD para guardarla localmente e inyectarla al M4A.
       List<int>? artworkBytes;
       String? localArtworkPath;
       if (artworkUrl != null && artworkUrl.isNotEmpty) {
@@ -266,15 +344,14 @@ class DownloadService {
           title: songTitle,
           artist: artist,
           album: albumName,
-          covers:
-              artworkBytes != null ? [Uint8List.fromList(artworkBytes)] : [],
+          covers: artworkBytes != null
+              ? [Uint8List.fromList(artworkBytes)]
+              : [],
         );
       } catch (e) {
         debugPrint('Error escribiendo etiquetas M4A: $e');
       }
 
-      // Sincronizar en memoria y disco en AudioManager para que aparezca de
-      // inmediato con portada y artista sin pisar cambios concurrentes.
       await _forgetDeleted(finalSavePath);
       await AudioManager().importMetadata({
         finalSavePath: {
@@ -290,27 +367,101 @@ class DownloadService {
       LyricsService()
           .prefetchLyrics(finalSavePath, artist, songTitle)
           .catchError((e) {
-        debugPrint('Error precargando letra: $e');
-      });
+            debugPrint('Error precargando letra: $e');
+          });
 
       await _ytStreams.scanMedia(finalSavePath);
       onProgress(totalBytes, totalBytes);
 
       debugPrint('Descarga de audio completada: $finalSavePath');
       return finalSavePath;
-    } on YoutubeBlockedException {
-      rethrow;
     } catch (e, stacktrace) {
       await _deleteQuietly(createdPath);
+      debugPrint('Error finalizando audio: $e\n$stacktrace');
+      rethrow;
+    }
+  }
+
+  // ---------------------------------------------------- INTERNET ARCHIVE
+
+  Future<String?> _downloadAudioViaArchive({
+    required String videoId,
+    required String title,
+    required String? artistName,
+    required String? albumName,
+    required String? artworkUrl,
+    required int? targetBitrate,
+    required void Function(int, int) onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final tempDir = await getTemporaryDirectory();
+    final downloaded = await _archive.download(
+      title: title,
+      artist: artistName,
+      album: albumName,
+      mediaType: InternetArchiveMediaType.audio,
+      destinationDirectory: tempDir,
+      onProgress: (received, total) {
+        if (total > 0) onProgress((received * 0.90).round(), total);
+      },
+      cancelToken: cancelToken,
+    );
+    try {
       _throwIfCancelled(cancelToken);
-      debugPrint('Error en descarga de audio: $e\n$stacktrace');
-      return null;
+      return await _finalizeAudio(
+        sourceFile: downloaded.file,
+        videoId: videoId,
+        title: title,
+        artistName: artistName,
+        albumName: albumName,
+        artworkUrl: artworkUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+        sourceIsMp4: downloaded.source.extension == 'm4a',
+        targetBitrate: targetBitrate,
+        totalBytes: downloaded.totalBytes,
+      );
     } finally {
-      if (tempFile != null) {
-        try {
-          if (await tempFile.exists()) await tempFile.delete();
-        } catch (_) {}
-      }
+      await _deleteQuietly(downloaded.file.path);
+    }
+  }
+
+  Future<String?> _downloadVideoViaArchive({
+    required String title,
+    required String? artistName,
+    required String? qualityLabel,
+    required void Function(int, int) onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final tempDir = await getTemporaryDirectory();
+    final downloaded = await _archive.download(
+      title: title,
+      artist: artistName,
+      mediaType: InternetArchiveMediaType.video,
+      destinationDirectory: tempDir,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    String? createdPath;
+    try {
+      _throwIfCancelled(cancelToken);
+      final finalSavePath = await _getVideoDownloadPath(
+        title,
+        qualityLabel: qualityLabel ?? 'Internet Archive',
+      );
+      if (finalSavePath == null) return null;
+      createdPath = finalSavePath;
+      await downloaded.file.copy(finalSavePath);
+      _throwIfCancelled(cancelToken);
+      await _ytStreams.scanMedia(finalSavePath);
+      onProgress(downloaded.totalBytes, downloaded.totalBytes);
+      debugPrint('Video de Internet Archive completado: $finalSavePath');
+      return finalSavePath;
+    } catch (_) {
+      await _deleteQuietly(createdPath);
+      rethrow;
+    } finally {
+      await _deleteQuietly(downloaded.file.path);
     }
   }
 
@@ -324,8 +475,9 @@ class DownloadService {
     bool isMuxed = false,
     String? qualityLabel,
     CancelToken? cancelToken,
+    bool tryDirectDownloadFallback = true,
   }) async {
-    String? createdPath; // archivo final a medias, para borrarlo si algo falla
+    String? createdPath;
     File? tempVideoFile;
     File? tempAudioFile;
     try {
@@ -344,15 +496,16 @@ class DownloadService {
       );
       _throwIfCancelled(cancelToken);
 
-      final finalSavePath =
-          await _getVideoDownloadPath(title, qualityLabel: qualityLabel);
+      final finalSavePath = await _getVideoDownloadPath(
+        title,
+        qualityLabel: qualityLabel,
+      );
       if (finalSavePath == null) {
         debugPrint('No se pudo obtener ruta de guardado para video');
         return null;
       }
       createdPath = finalSavePath;
 
-      // 1. Si se pidió un stream muxed o coincide con uno muxed: descarga directa.
       final matchedMuxed = itag != null
           ? manifest.muxed.where((s) => s.tag == itag).firstOrNull
           : null;
@@ -368,8 +521,6 @@ class DownloadService {
         return finalSavePath;
       }
 
-      // 2. Buscar pista videoOnly MP4 + pista audioOnly MP4 (AAC) y unirlas
-      //    con MediaMuxer nativo.
       VideoOnlyStreamInfo? videoStream;
       if (itag != null) {
         videoStream = manifest.videoOnly
@@ -377,11 +528,15 @@ class DownloadService {
             .firstOrNull;
       }
       if (videoStream == null) {
-        final mp4Videos = manifest.videoOnly
-            .where((s) => s.container == StreamContainer.mp4)
-            .toList()
-          ..sort((a, b) =>
-              b.videoResolution.height.compareTo(a.videoResolution.height));
+        final mp4Videos =
+            manifest.videoOnly
+                .where((s) => s.container == StreamContainer.mp4)
+                .toList()
+              ..sort(
+                (a, b) => b.videoResolution.height.compareTo(
+                  a.videoResolution.height,
+                ),
+              );
         videoStream = mp4Videos.firstOrNull;
       }
 
@@ -392,22 +547,27 @@ class DownloadService {
             .firstOrNull;
       }
       if (audioStream == null) {
-        final mp4Audios = manifest.audioOnly
-            .where((s) => s.container == StreamContainer.mp4)
-            .toList()
-          ..sort((a, b) =>
-              b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+        final mp4Audios =
+            manifest.audioOnly
+                .where((s) => s.container == StreamContainer.mp4)
+                .toList()
+              ..sort(
+                (a, b) =>
+                    b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
+              );
         audioStream = mp4Audios.firstOrNull;
       }
 
-      // Si no hay pares videoOnly + audioOnly MP4, caer a cualquier muxed disponible.
       if (videoStream == null || audioStream == null) {
-        final fallbackMuxed = matchedMuxed ??
+        final fallbackMuxed =
+            matchedMuxed ??
             (manifest.muxed.isNotEmpty
-                ? (manifest.muxed.toList()
-                      ..sort((a, b) => b.bitrate.bitsPerSecond
-                          .compareTo(a.bitrate.bitsPerSecond)))
-                    .first
+                ? (manifest.muxed.toList()..sort(
+                        (a, b) => b.bitrate.bitsPerSecond.compareTo(
+                          a.bitrate.bitsPerSecond,
+                        ),
+                      ))
+                      .first
                 : null);
         if (fallbackMuxed == null) {
           debugPrint('No hay streams de video compatibles para $videoId');
@@ -434,7 +594,9 @@ class DownloadService {
 
       final vidBytes = videoStream.size.totalBytes;
       final audBytes = audioStream.size.totalBytes;
-      final combinedTotal = (vidBytes + audBytes) > 0 ? (vidBytes + audBytes) : 100;
+      final combinedTotal = (vidBytes + audBytes) > 0
+          ? (vidBytes + audBytes)
+          : 100;
 
       int gotVideo = 0;
       int gotAudio = 0;
@@ -477,7 +639,29 @@ class DownloadService {
       debugPrint('Descarga de video completada: $finalSavePath');
       return finalSavePath;
     } on YoutubeBlockedException {
-      rethrow;
+      await _deleteQuietly(createdPath);
+      createdPath = null;
+      if (!tryDirectDownloadFallback) rethrow;
+      debugPrint(
+        'YouTube bloqueó el video, intentando Internet Archive: $title',
+      );
+      try {
+        return await _downloadVideoViaArchive(
+          title: title,
+          artistName: artistName,
+          qualityLabel: qualityLabel,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
+      } on DownloadCancelledException {
+        rethrow;
+      } catch (e) {
+        _throwIfCancelled(cancelToken);
+        if (e is InternetArchiveDownloadException) rethrow;
+        throw InternetArchiveDownloadException(
+          'Descarga directa de Internet Archive: $e',
+        );
+      }
     } catch (e, stacktrace) {
       await _deleteQuietly(createdPath);
       _throwIfCancelled(cancelToken);
@@ -520,8 +704,9 @@ class DownloadService {
     }
 
     final cleanTitle = _sanitizeFileName(title);
-    final suffix =
-        (qualityLabel != null && qualityLabel.isNotEmpty) ? ' ($qualityLabel)' : '';
+    final suffix = (qualityLabel != null && qualityLabel.isNotEmpty)
+        ? ' ($qualityLabel)'
+        : '';
     return _resolveWritablePath(customDir, '$cleanTitle$suffix', 'mp4');
   }
 
@@ -533,26 +718,18 @@ class DownloadService {
           await Permission.storage.isGranted) {
         return true;
       }
-      final statuses = await [
-        Permission.videos,
-        Permission.storage,
-      ].request();
+      final statuses = await [Permission.videos, Permission.storage].request();
       if (statuses[Permission.videos]?.isGranted == true ||
           statuses[Permission.storage]?.isGranted == true) {
         return true;
       }
-      // En Android 11+ Scoped Storage permite crear archivos propios en Movies/
-      // aunque el usuario aún no haya concedido lectura global de videos.
       return true;
     } else {
       if (await Permission.audio.isGranted ||
           await Permission.storage.isGranted) {
         return true;
       }
-      final statuses = await [
-        Permission.audio,
-        Permission.storage,
-      ].request();
+      final statuses = await [Permission.audio, Permission.storage].request();
       return statuses[Permission.audio]?.isGranted == true ||
           statuses[Permission.storage]?.isGranted == true;
     }

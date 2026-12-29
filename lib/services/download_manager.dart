@@ -1,5 +1,6 @@
+/* lib/services/download_manager.dart */
 import 'dart:io';
-
+import 'dart:async';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
 
@@ -140,10 +141,12 @@ class DownloadManager extends ChangeNotifier {
         _downloadedIds.add(videoId);
       } else {
         // Descargas de versiones anteriores, que no guardaban el videoId.
-        _downloadedNames.add(_nameKey(
-          entry.value['artist']?.toString(),
-          entry.value['title']?.toString(),
-        ));
+        _downloadedNames.add(
+          _nameKey(
+            entry.value['artist']?.toString(),
+            entry.value['title']?.toString(),
+          ),
+        );
       }
     }
   }
@@ -165,19 +168,22 @@ class DownloadManager extends ChangeNotifier {
     // Misma canción ya en cola o bajando: no duplicarla, sea cual sea la calidad.
     if (_queue.any((t) => t.id == videoId && !t.isVideo && t.isActive)) return;
     // Un intento fallido se reemplaza por este, no se acumula.
-    _queue.removeWhere((t) =>
-        t.id == videoId && !t.isVideo && t.hasError && t.albumId == null);
+    _queue.removeWhere(
+      (t) => t.id == videoId && !t.isVideo && t.hasError && t.albumId == null,
+    );
 
-    _queue.add(DownloadTask(
-      id: videoId,
-      title: title,
-      artworkUrl: artworkUrl,
-      artistName: artistName,
-      albumName: albumName,
-      itag: itag,
-      targetBitrate: targetBitrate,
-      qualityLabel: qualityLabel,
-    ));
+    _queue.add(
+      DownloadTask(
+        id: videoId,
+        title: title,
+        artworkUrl: artworkUrl,
+        artistName: artistName,
+        albumName: albumName,
+        itag: itag,
+        targetBitrate: targetBitrate,
+        qualityLabel: qualityLabel,
+      ),
+    );
     notifyListeners();
 
     _processQueue();
@@ -195,23 +201,27 @@ class DownloadManager extends ChangeNotifier {
   }) {
     // Evitar duplicados en cola: misma calidad (itag) del mismo video.
     if (_queue.any(
-        (t) => t.id == videoId && t.isVideo && t.itag == itag && t.isActive)) {
+      (t) => t.id == videoId && t.isVideo && t.itag == itag && t.isActive,
+    )) {
       return;
     }
-    _queue.removeWhere((t) =>
-        t.id == videoId && t.isVideo && t.itag == itag && t.hasError);
+    _queue.removeWhere(
+      (t) => t.id == videoId && t.isVideo && t.itag == itag && t.hasError,
+    );
 
-    _queue.add(DownloadTask(
-      id: videoId,
-      title: title,
-      artworkUrl: artworkUrl,
-      artistName: artistName,
-      isVideo: true,
-      itag: itag,
-      audioItag: audioItag,
-      isMuxed: isMuxed,
-      qualityLabel: qualityLabel,
-    ));
+    _queue.add(
+      DownloadTask(
+        id: videoId,
+        title: title,
+        artworkUrl: artworkUrl,
+        artistName: artistName,
+        isVideo: true,
+        itag: itag,
+        audioItag: audioItag,
+        isMuxed: isMuxed,
+        qualityLabel: qualityLabel,
+      ),
+    );
     notifyListeners();
 
     _processQueue();
@@ -382,8 +392,7 @@ class DownloadManager extends ChangeNotifier {
           final next = (received / total).clamp(0.0, 1.0);
           // Avisar solo cuando cambia el porcentaje visible: cada aviso
           // redibuja las listas y llegan decenas por segundo.
-          final changed =
-              (next * 100).toInt() != (task.progress * 100).toInt();
+          final changed = (next * 100).toInt() != (task.progress * 100).toInt();
           task.progress = next;
           if (changed) notifyListeners();
         }
@@ -421,16 +430,12 @@ class DownloadManager extends ChangeNotifier {
       } on DownloadCancelledException {
         debugPrint('Descarga cancelada: ${task.title}');
       } on YoutubeBlockedException catch (e) {
-        // Seguir con el resto de la cola solo alargaría el bloqueo: se detiene
-        // todo y el usuario reintenta cuando quiera.
-        for (final t in _queue.where((t) => t.isPending || t == task)) {
-          t.hasError = true;
-          t.errorMessage = e.message;
-        }
+        task.hasError = true;
+        task.errorMessage = e.message;
       } catch (e) {
         debugPrint('Error processing download ${task.title}: $e');
         task.hasError = true;
-        task.errorMessage = 'No se pudo descargar';
+        task.errorMessage = e.toString();
       } finally {
         task.isDownloading = false;
         for (final album in _albums.values) {
@@ -444,14 +449,18 @@ class DownloadManager extends ChangeNotifier {
   }
 
   void _onCompleted(DownloadTask task) {
-    task.isCompleted = true;
-    task.progress = 1.0;
+    task
+      ..isCompleted = true
+      ..isDownloading = false
+      ..hasError = false
+      ..errorMessage = null
+      ..progress = 1.0;
 
     if (!task.isVideo) {
       _downloadedIds.add(task.id);
-      AudioManager()
-          .loadSongs()
-          .catchError((e) => debugPrint('Error reloading songs: $e'));
+      AudioManager().loadSongs().catchError(
+        (e) => debugPrint('Error reloading songs: $e'),
+      );
       Future.delayed(const Duration(seconds: 3), () {
         AudioManager().loadSongs();
       });
