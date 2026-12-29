@@ -9,6 +9,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../services/audio_manager.dart';
 import '../services/cover_backup_service.dart';
 import '../services/download_manager.dart';
+import '../widgets/downloads_sheet.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/app_toast.dart';
 import '../theme/app_colors.dart';
@@ -26,6 +27,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   bool _hasPermission = false;
+  bool _isCheckingPermission = true;
   int _selectedIndex = 0;
   String _searchQuery = '';
   String? _selectedFolder;
@@ -69,16 +71,77 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     if (statuses[Permission.audio] == PermissionStatus.granted ||
         statuses[Permission.storage] == PermissionStatus.granted) {
       _grantPermission();
-    } else {
-      setState(() => _hasPermission = false);
+    } else if (mounted) {
+      setState(() {
+        _hasPermission = false;
+        _isCheckingPermission = false;
+      });
     }
   }
 
   void _grantPermission() {
-    setState(() => _hasPermission = true);
-    if (mounted) {
-      context.read<AudioManager>().loadSongs();
-    }
+    if (!mounted) return;
+    setState(() {
+      _hasPermission = true;
+      _isCheckingPermission = false;
+    });
+    context.read<AudioManager>().loadSongs();
+  }
+
+  Widget _buildEmptyMusicState(AudioManager audioManager) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.library_music_outlined, size: 64, color: Colors.grey.shade600),
+            const SizedBox(height: 16),
+            const Text(
+              'No se encontró música',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'No tienes canciones guardadas en tu dispositivo todavía. Puedes buscar y descargar música desde Explorar.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+            ),
+            const SizedBox(height: 24),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () => setState(() => _selectedIndex = 1),
+                  icon: const FaIcon(FontAwesomeIcons.compass, size: 16),
+                  label: const Text('Ir a Explorar', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: BorderSide(color: Colors.grey.shade700),
+                  ),
+                  onPressed: () => audioManager.loadSongs(),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Actualizar'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildHomeContent(AudioManager audioManager) {
@@ -176,16 +239,20 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         ],
       ),
       backgroundColor: const Color(0xFF121212),
-      body: !_hasPermission
-          ? Center(
-              child: ElevatedButton(
-                onPressed: _checkPermissions,
-                child: const Text("Permitir acceso a música"),
-              ),
-            )
-          : audioManager.songs.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : Stack(
+      body: _isCheckingPermission
+          ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+          : !_hasPermission
+              ? Center(
+                  child: ElevatedButton(
+                    onPressed: _checkPermissions,
+                    child: const Text("Permitir acceso a música"),
+                  ),
+                )
+              : (audioManager.isLoadingSongs || !audioManager.hasLoadedSongs) && audioManager.songs.isEmpty
+                  ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+                  : audioManager.songs.isEmpty
+                      ? _buildEmptyMusicState(audioManager)
+                      : Stack(
                   children: [
                     Column(
                       children: [
@@ -262,7 +329,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                           ),
                         ),
                         Expanded(
-                          child: Stack(
+                          child: filteredSongs.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    'No se encontraron canciones',
+                                    style: TextStyle(color: Colors.grey.shade500),
+                                  ),
+                                )
+                              : Stack(
                             children: [
                               ListView.builder(
                                 controller: _scrollController,
@@ -578,84 +652,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  void _showDownloads(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1A1A1A),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (context) {
-        return Consumer<DownloadManager>(
-          builder: (context, downloadManager, child) {
-            final queue = downloadManager.queue;
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text("Descargas Activas", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-                      TextButton(
-                        onPressed: downloadManager.clearCompleted,
-                        child: const Text("Limpiar completadas", style: TextStyle(color: AppColors.primary)),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: queue.isEmpty
-                      ? Center(child: Text("No hay descargas", style: TextStyle(color: Colors.grey.shade500)))
-                      : ListView.builder(
-                          itemCount: queue.length,
-                          itemBuilder: (context, index) {
-                            final task = queue[index];
-                            return ListTile(
-                              leading: ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: task.artworkUrl != null
-                                    ? (task.artworkUrl!.startsWith('file://')
-                                      ? Image.file(File(task.artworkUrl!.replaceFirst('file://', '')), width: 40, height: 40, fit: BoxFit.cover)
-                                      : CachedNetworkImage(
-                                          imageUrl: task.artworkUrl!,
-                                          width: 40,
-                                          height: 40,
-                                          fit: BoxFit.cover,
-                                          errorWidget: (context, url, error) => Container(
-                                            width: 40,
-                                            height: 40,
-                                            color: Colors.grey.shade800,
-                                            child: const Center(
-                                              child: FaIcon(FontAwesomeIcons.music, color: Colors.grey, size: 16),
-                                            ),
-                                          ),
-                                        ))
-                                    : Container(width: 40, height: 40, color: Colors.grey.shade800),
-                              ),
-                              title: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                              subtitle: task.isCompleted
-                                  ? const Text("Completado", style: TextStyle(color: AppColors.primary))
-                                  : task.hasError
-                                      ? const Text("Error", style: TextStyle(color: Colors.red))
-                                      : task.isDownloading
-                                          ? LinearProgressIndicator(value: task.progress > 0 ? task.progress : null, color: AppColors.primary)
-                                          : const Text("En cola...", style: TextStyle(color: Colors.grey)),
-                              trailing: task.isCompleted
-                                  ? const FaIcon(FontAwesomeIcons.check, color: AppColors.primary, size: 16)
-                                  : task.hasError
-                                      ? const FaIcon(FontAwesomeIcons.xmark, color: Colors.red, size: 16)
-                                      : Text("${(task.progress * 100).toInt()}%", style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final audioManager = context.watch<AudioManager>();
@@ -675,10 +671,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       // (varias veces por segundo) y no debe reconstruir toda la pantalla de inicio.
       floatingActionButton: Consumer<DownloadManager>(
         builder: (context, downloadManager, child) {
-          if (_selectedIndex != 1 || downloadManager.queue.isEmpty) return const SizedBox.shrink();
-          return FloatingActionButton(
+          if (_selectedIndex != 1 || !downloadManager.hasVisibleDownloads) return const SizedBox.shrink();
+          final fab = FloatingActionButton(
             backgroundColor: AppColors.primary,
-            onPressed: () => _showDownloads(context),
+            onPressed: () => DownloadsSheet.show(context),
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -701,6 +697,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   ),
               ],
             ),
+          );
+          // Sin este margen tapaba el botón de play del mini reproductor.
+          return Padding(
+            padding: EdgeInsets.only(bottom: audioManager.currentSong != null ? 80 : 0),
+            child: fab,
           );
         },
       ),
