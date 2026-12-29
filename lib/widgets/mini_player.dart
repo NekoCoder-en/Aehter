@@ -1,18 +1,21 @@
-import 'dart:io';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:on_audio_query/on_audio_query.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 
-import '../theme/app_colors.dart';
 import '../services/audio_manager.dart';
-import '../utils/image_utils.dart';
-import 'full_player.dart';
-
 import '../services/playlist_manager.dart';
+import '../theme/app_colors.dart';
+import '../utils/image_utils.dart';
+import 'player_route.dart';
+import 'song_artwork.dart';
 
+/// Tarjeta flotante con la canción actual. Tocarla o deslizarla hacia arriba
+/// abre el reproductor completo.
 class MiniPlayer extends StatefulWidget {
+  static const double height = 64;
+  static const double radius = 18;
+
   const MiniPlayer({super.key});
 
   @override
@@ -20,255 +23,243 @@ class MiniPlayer extends StatefulWidget {
 }
 
 class _MiniPlayerState extends State<MiniPlayer> {
+  final GlobalKey _cardKey = GlobalKey();
   Color _bgColor = const Color(0xFF2C2C2C);
   int? _lastSongId;
+  double _dragDistance = 0;
+  bool _isOpen = false;
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _updateColor();
+  Future<void> _updateColor(int songId, String? artworkUrl) async {
+    _lastSongId = songId;
+    final color = await ImageUtils.getDominantColor(songId, imageUrl: artworkUrl);
+    // Puede haber cambiado la canción mientras se calculaba.
+    if (mounted && _lastSongId == songId) setState(() => _bgColor = color);
   }
 
-  Future<void> _updateColor() async {
-    final audioManager = context.read<AudioManager>();
-    final song = audioManager.currentSong;
-    if (song != null && song.id != _lastSongId) {
-      _lastSongId = song.id;
-      final metadata = audioManager.simulatedMetadata[song.data];
-      final artworkUrl = metadata != null ? metadata['artworkUrl'] : null;
-
-      final color = await ImageUtils.getDominantColor(
-        song.id,
-        imageUrl: artworkUrl,
+  Future<void> _open() async {
+    final card = _cardKey.currentContext?.findRenderObject();
+    if (_isOpen || card is! RenderBox || !card.hasSize) return;
+    _isOpen = true;
+    try {
+      await openFullPlayer(
+        context,
+        from: card.localToGlobal(Offset.zero) & card.size,
+        color: () => _bgColor,
       );
-      if (mounted) {
-        setState(() => _bgColor = color);
-      }
+    } finally {
+      _isOpen = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final audioManager = context.watch<AudioManager>();
-    final song = audioManager.currentSong;
+    final (songId, artworkUrl) = context.select<AudioManager, (int?, String?)>((m) {
+      final song = m.currentSong;
+      return (song?.id, song == null ? null : m.simulatedMetadata[song.data]?['artworkUrl']?.toString());
+    });
+    if (songId == null) return const SizedBox.shrink();
+    if (songId != _lastSongId) unawaited(_updateColor(songId, artworkUrl));
 
-    if (song == null) return const SizedBox.shrink();
-
-    // Call update color in case the song changed
-    if (song.id != _lastSongId) {
-      _updateColor();
-    }
-
-    final metadata = audioManager.simulatedMetadata[song.data];
-    final artist = metadata != null
-        ? metadata['artist']
-        : (song.artist ?? "Desconocido");
-    final title = metadata != null ? metadata['title'] : song.title;
-    final artworkUrl = metadata != null ? metadata['artworkUrl'] : null;
-
-    Widget artworkWidget;
-    if (artworkUrl != null) {
-      artworkWidget = artworkUrl.startsWith('file://')
-          ? Image.file(
-              File(artworkUrl.replaceFirst('file://', '')),
-              width: 48,
-              height: 48,
-              cacheWidth: 150,
-              cacheHeight: 150,
-              fit: BoxFit.cover,
-            )
-          : CachedNetworkImage(
-              imageUrl: artworkUrl,
-              width: 48,
-              height: 48,
-              fit: BoxFit.cover,
-              errorWidget: (context, url, error) => QueryArtworkWidget(
-                id: song.id,
-                type: ArtworkType.AUDIO,
-                artworkWidth: 48,
-                artworkHeight: 48,
-                size: 200,
-                nullArtworkWidget: Container(
-                  width: 48,
-                  height: 48,
-                  color: Colors.grey.shade800,
-                  child: const Center(
-                    child: FaIcon(
-                      FontAwesomeIcons.music,
-                      size: 20,
-                      color: Colors.grey,
-                    ),
-                  ),
-                ),
-              ),
-            );
-    } else {
-      artworkWidget = QueryArtworkWidget(
-        id: song.id,
-        type: ArtworkType.AUDIO,
-        size: 100,
-        nullArtworkWidget: Container(
-          width: 48,
-          height: 48,
-          color: Colors.grey.shade800,
-          child: const FaIcon(FontAwesomeIcons.music, color: Colors.grey),
-        ),
-      );
-    }
-
-    return GestureDetector(
-      onVerticalDragEnd: (details) {
-        if (details.primaryVelocity != null && details.primaryVelocity! < -10) {
-          showModalBottomSheet(
-            context: context,
-            isScrollControlled: true,
-            useSafeArea: true,
-            barrierColor: Colors.black.withValues(alpha: 0.5),
-            builder: (context) => const FullPlayer(),
-          );
-        }
-      },
-      onTap: () {
-        showModalBottomSheet(
-          context: context,
-          isScrollControlled: true,
-          useSafeArea: true,
-          barrierColor: Colors.black.withValues(alpha: 0.5),
-          builder: (context) => const FullPlayer(),
-        );
-      },
-      child: Container(
-        margin: const EdgeInsets.only(
-          left: 16.0,
-          right: 16.0,
-          bottom: 12.0,
-          top: 4.0,
-        ),
-        decoration: BoxDecoration(
-          color: _bgColor.withValues(alpha: 0.95),
-          borderRadius: BorderRadius.circular(16.0),
-        ),
-        height: 64,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16.0),
-          child: Stack(
-            children: [
-              Row(
-                children: [
-                  const SizedBox(width: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: artworkWidget,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                        ),
-                        Text(
-                          artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.7),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Consumer<PlaylistManager>(
-                    builder: (context, playlistManager, child) {
-                      final isFav = playlistManager.isFavorite(song.data);
-                      return IconButton(
-                        icon: FaIcon(
-                          isFav
-                              ? FontAwesomeIcons.solidHeart
-                              : FontAwesomeIcons.heart,
-                          color: isFav ? AppColors.accent : Colors.white,
-                        ),
-                        onPressed: () {
-                          playlistManager.toggleFavorite(song.data);
-                        },
-                      );
-                    },
-                  ),
-                  StreamBuilder<bool>(
-                    stream: audioManager.audioPlayer.playingStream,
-                    builder: (context, snapshot) {
-                      final isPlaying = snapshot.data ?? false;
-                      return IconButton(
-                        icon: FaIcon(
-                          isPlaying
-                              ? FontAwesomeIcons.pause
-                              : FontAwesomeIcons.play,
-                          color: Colors.white,
-                          size: 32,
-                        ),
-                        onPressed: audioManager.togglePlayPause,
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                ],
-              ),
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: _MiniPlayerProgressBar(audioManager: audioManager),
-              ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: GestureDetector(
+        onTap: _open,
+        onVerticalDragStart: (_) => _dragDistance = 0,
+        onVerticalDragUpdate: (details) {
+          _dragDistance += details.delta.dy;
+          if (_dragDistance < -12) _open();
+        },
+        child: AnimatedContainer(
+          key: _cardKey,
+          duration: const Duration(milliseconds: 400),
+          curve: Curves.easeOut,
+          height: MiniPlayer.height,
+          decoration: BoxDecoration(
+            color: _bgColor,
+            borderRadius: BorderRadius.circular(MiniPlayer.radius),
+            boxShadow: [
+              BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6)),
             ],
           ),
+          child: const Material(type: MaterialType.transparency, child: MiniPlayerContent()),
         ),
       ),
     );
   }
 }
 
-/// Barra de progreso delgada y no interactiva (sin drag/seek, el espacio es
-/// muy chico) pegada al borde inferior del mini player. Usa la misma fuente
-/// de datos que `PlayerProgressBar` (positionStream/duration de just_audio)
-/// para no inventar estado nuevo, y mantiene el StreamBuilder acotado a este
-/// widget para no disparar rebuilds más arriba en el árbol.
-class _MiniPlayerProgressBar extends StatelessWidget {
-  final AudioManager audioManager;
-  const _MiniPlayerProgressBar({required this.audioManager});
+/// Contenido de la tarjeta. También lo usa la animación de apertura, sin
+/// portada, para desvanecerlo mientras la tarjeta crece.
+class MiniPlayerContent extends StatelessWidget {
+  static const Offset artworkOffset = Offset(8, 8);
+  static const double artworkRadius = 10;
+
+  final bool showArtwork;
+
+  const MiniPlayerContent({super.key, this.showArtwork = true});
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<Duration>(
-      stream: audioManager.audioPlayer.positionStream,
-      builder: (context, snapshot) {
-        final position = snapshot.data ?? Duration.zero;
-        final duration = audioManager.audioPlayer.duration ?? Duration.zero;
-        final progress = duration.inMilliseconds > 0
-            ? (position.inMilliseconds / duration.inMilliseconds).clamp(
-                0.0,
-                1.0,
-              )
-            : 0.0;
+    final song = context.select<AudioManager, ({int id, String path, String title, String artist, String? artwork})?>((m) {
+      final song = m.currentSong;
+      if (song == null) return null;
+      final metadata = m.simulatedMetadata[song.data];
+      return (
+        id: song.id,
+        path: song.data,
+        title: m.displayTitle(song),
+        artist: metadata?['artist']?.toString() ?? song.artist ?? 'Desconocido',
+        artwork: metadata?['artworkUrl']?.toString(),
+      );
+    });
+    if (song == null) return const SizedBox.shrink();
+    final audioManager = context.read<AudioManager>();
 
-        return SizedBox(
-          height: 2.5,
-          child: LinearProgressIndicator(
-            value: progress,
-            backgroundColor: Colors.white.withValues(alpha: 0.12),
-            valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(artworkOffset.dx, artworkOffset.dy, 6, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 250),
+                  child: Row(
+                    key: ValueKey(song.id),
+                    children: [
+                      if (showArtwork)
+                        SongArtwork(
+                          songId: song.id,
+                          artworkUrl: song.artwork,
+                          size: PlayerArtwork.thumbnailSize,
+                          radius: artworkRadius,
+                        )
+                      else
+                        const SizedBox.square(dimension: PlayerArtwork.thumbnailSize),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              song.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              song.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Selector<PlaylistManager, bool>(
+                selector: (_, playlists) => playlists.isFavorite(song.path),
+                builder: (context, isFavorite, _) => _MiniButton(
+                  tooltip: isFavorite ? 'Quitar de favoritos' : 'Agregar a favoritos',
+                  icon: isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                  color: isFavorite ? AppColors.accent : Colors.white70,
+                  size: 22,
+                  onPressed: () => context.read<PlaylistManager>().toggleFavorite(song.path),
+                ),
+              ),
+              StreamBuilder<bool>(
+                stream: audioManager.audioPlayer.playingStream,
+                initialData: audioManager.audioPlayer.playing,
+                builder: (context, snapshot) {
+                  final playing = snapshot.data ?? false;
+                  return _MiniButton(
+                    tooltip: playing ? 'Pausar' : 'Reproducir',
+                    icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 32,
+                    onPressed: audioManager.togglePlayPause,
+                  );
+                },
+              ),
+              _MiniButton(
+                tooltip: 'Siguiente',
+                icon: Icons.skip_next_rounded,
+                size: 28,
+                onPressed: audioManager.playNext,
+              ),
+            ],
           ),
-        );
-      },
+        ),
+        Positioned(left: 14, right: 14, bottom: 0, child: _MiniProgressBar(audioManager: audioManager)),
+      ],
+    );
+  }
+}
+
+class _MiniButton extends StatelessWidget {
+  final String tooltip;
+  final IconData icon;
+  final double size;
+  final Color color;
+  final VoidCallback onPressed;
+
+  const _MiniButton({
+    required this.tooltip,
+    required this.icon,
+    required this.size,
+    required this.onPressed,
+    this.color = Colors.white,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 42, height: 48),
+      iconSize: size,
+      // Cambio suave entre play/pausa y corazón lleno/vacío.
+      icon: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+        child: Icon(icon, key: ValueKey(icon), color: color),
+      ),
+      onPressed: onPressed,
+    );
+  }
+}
+
+/// Progreso delgado y no interactivo. El StreamBuilder se queda aquí para no
+/// reconstruir la tarjeta con cada avance.
+class _MiniProgressBar extends StatelessWidget {
+  final AudioManager audioManager;
+
+  const _MiniProgressBar({required this.audioManager});
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: StreamBuilder<Duration>(
+        stream: audioManager.audioPlayer.positionStream,
+        initialData: audioManager.audioPlayer.position,
+        builder: (context, snapshot) {
+          final position = snapshot.data ?? Duration.zero;
+          final duration = audioManager.audioPlayer.duration ?? Duration.zero;
+          final progress =
+              duration.inMilliseconds > 0 ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0) : 0.0;
+          return LinearProgressIndicator(
+            value: progress,
+            minHeight: 2,
+            borderRadius: BorderRadius.circular(2),
+            backgroundColor: Colors.white.withValues(alpha: 0.12),
+            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.primary),
+          );
+        },
+      ),
     );
   }
 }

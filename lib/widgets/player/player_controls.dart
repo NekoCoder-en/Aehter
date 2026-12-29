@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:provider/provider.dart';
+
 import '../../services/audio_manager.dart';
 import '../../theme/app_colors.dart';
 
@@ -10,64 +10,71 @@ class PlayerControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final audioManager = context.watch<AudioManager>();
+    final audioManager = context.read<AudioManager>();
+    final player = audioManager.audioPlayer;
 
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         StreamBuilder<bool>(
-          stream: audioManager.audioPlayer.shuffleModeEnabledStream,
-          builder: (context, snapshot) {
-            final isShuffleOn = snapshot.data ?? false;
-            return IconButton(
-              icon: FaIcon(
-                FontAwesomeIcons.shuffle,
-                color: isShuffleOn ? AppColors.primary : Colors.white,
-                size: 28,
-              ),
-              onPressed: audioManager.toggleShuffle,
-            );
-          },
+          stream: player.shuffleModeEnabledStream,
+          initialData: player.shuffleModeEnabled,
+          builder: (context, snapshot) => IconButton(
+            tooltip: 'Aleatorio',
+            iconSize: 26,
+            icon: Icon(Icons.shuffle_rounded, color: snapshot.data! ? AppColors.primary : Colors.white70),
+            onPressed: audioManager.toggleShuffle,
+          ),
         ),
         IconButton(
-          icon: const FaIcon(
-            FontAwesomeIcons.backwardStep,
-            color: Colors.white,
-            size: 40,
-          ),
+          tooltip: 'Anterior',
+          iconSize: 44,
+          icon: const Icon(Icons.skip_previous_rounded, color: Colors.white),
           onPressed: audioManager.playPrevious,
         ),
         StreamBuilder<bool>(
-          stream: audioManager.audioPlayer.playingStream,
+          stream: player.playingStream,
+          initialData: player.playing,
           builder: (context, snapshot) {
-            final isPlaying = snapshot.data ?? false;
+            final playing = snapshot.data!;
             return IconButton(
-              icon: FaIcon(
-                isPlaying ? FontAwesomeIcons.pause : FontAwesomeIcons.play,
-                color: Colors.white,
-                size: 64,
+              tooltip: playing ? 'Pausar' : 'Reproducir',
+              style: IconButton.styleFrom(backgroundColor: Colors.white, fixedSize: const Size.square(72)),
+              iconSize: 42,
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+                child: Icon(
+                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  key: ValueKey(playing),
+                  color: Colors.black,
+                ),
               ),
               onPressed: audioManager.togglePlayPause,
             );
           },
         ),
         IconButton(
-          icon: const FaIcon(
-            FontAwesomeIcons.forwardStep,
-            color: Colors.white,
-            size: 40,
-          ),
+          tooltip: 'Siguiente',
+          iconSize: 44,
+          icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
           onPressed: audioManager.playNext,
         ),
         StreamBuilder<LoopMode>(
-          stream: audioManager.audioPlayer.loopModeStream,
+          stream: player.loopModeStream,
+          initialData: player.loopMode,
           builder: (context, snapshot) {
-            final loopMode = snapshot.data ?? LoopMode.off;
+            final mode = snapshot.data!;
             return IconButton(
-              icon: FaIcon(
-                loopMode == LoopMode.one ? FontAwesomeIcons.repeat : FontAwesomeIcons.repeat,
-                color: loopMode != LoopMode.off ? AppColors.primary : Colors.white,
-                size: 28,
+              tooltip: switch (mode) {
+                LoopMode.off => 'Repetir',
+                LoopMode.all => 'Repitiendo la cola',
+                LoopMode.one => 'Repitiendo esta canción',
+              },
+              iconSize: 26,
+              icon: Icon(
+                mode == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+                color: mode == LoopMode.off ? Colors.white70 : AppColors.primary,
               ),
               onPressed: audioManager.toggleLoop,
             );

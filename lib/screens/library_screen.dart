@@ -7,7 +7,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../services/playlist_manager.dart';
 import '../services/audio_manager.dart';
-import '../widgets/full_player.dart';
+import '../widgets/player_route.dart';
 import '../widgets/app_toast.dart';
 import '../theme/app_colors.dart';
 import 'video_list_view.dart';
@@ -311,13 +311,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                     final globalIndex = audioManager.songs.indexWhere((s) => s.id == song.id);
                     if (globalIndex != -1) {
                       audioManager.playQueue(playlistSongs, index);
-                      showModalBottomSheet(
-                        context: context,
-                        isScrollControlled: true,
-                        useSafeArea: true,
-                        barrierColor: Colors.black.withValues(alpha: 0.5),
-                        builder: (context) => const FullPlayer(),
-                      );
+                      openFullPlayer(context);
                     }
                   },
                 );
