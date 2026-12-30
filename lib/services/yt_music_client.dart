@@ -6,7 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'package:screen_recorder/utils/music_match.dart';
 
 /// Canción o video encontrado en YouTube Music.
-typedef YtTrack = ({String videoId, String title, String artist, int? seconds, String? artworkUrl});
+typedef YtTrack = ({
+  String videoId,
+  String title,
+  String artist,
+  int? seconds,
+  String? artworkUrl,
+});
 
 /// YouTube está limitando a esta conexión por hacer demasiadas búsquedas.
 class YtMusicLimitedException implements Exception {
@@ -20,8 +26,10 @@ class YtMusicLimitedException implements Exception {
 /// completa si una sola fila viene distinta, y entonces Explorar terminaba
 /// usando YouTube normal, con miniaturas de video en vez de portadas.
 class YtMusicClient {
-  static const String _songsFilter = 'Eg-KAQwIARAAGAAgACgAMABqChAEEAMQCRAFEAo%3D';
-  static const String _videosFilter = 'Eg-KAQwIABABGAAgACgAMABqChAEEAMQCRAFEAo%3D';
+  static const String _songsFilter =
+      'Eg-KAQwIARAAGAAgACgAMABqChAEEAMQCRAFEAo%3D';
+  static const String _videosFilter =
+      'Eg-KAQwIABABGAAgACgAMABqChAEEAMQCRAFEAo%3D';
 
   // El paquete ya es una sola instancia para toda la app.
   static final YTMusic _api = YTMusic();
@@ -42,7 +50,8 @@ class YtMusicClient {
   // El paquete se da por iniciado aunque la página haya llegado incompleta, y
   // así fallaba todo hasta reiniciar la app.
   static bool get _isReady =>
-      _api.hasInitialized && (_api.config['INNERTUBE_API_VERSION'] ?? '').isNotEmpty;
+      _api.hasInitialized &&
+      (_api.config['INNERTUBE_API_VERSION'] ?? '').isNotEmpty;
 
   static Future<void> _start() async {
     _api.hasInitialized = false;
@@ -52,9 +61,39 @@ class YtMusicClient {
     throw StateError('YouTube Music respondió sin configuración');
   }
 
-  static Future<List<YtTrack>> searchSongs(String query) => _search(query, _songsFilter);
+  static Future<List<YtTrack>> searchSongs(String query) =>
+      _search(query, _songsFilter);
 
-  static Future<List<YtTrack>> searchVideos(String query) => _search(query, _videosFilter);
+  /// Una página de una playlist pública. Las páginas siguientes usan el token
+  /// de continuación devuelto por YouTube, sin necesidad de iniciar sesión.
+  static Future<dynamic> playlistPage(
+    String playlistId, {
+    String? continuation,
+  }) async {
+    final api = await ready();
+    final body = continuation == null
+        ? {
+            'browseId': playlistId.startsWith('VL')
+                ? playlistId
+                : 'VL$playlistId',
+          }
+        : {'continuation': continuation};
+    try {
+      return await api.constructRequest('browse', body: body);
+    } catch (e) {
+      if (RegExp(r' - (403|429) - ').hasMatch('$e')) {
+        throw YtMusicLimitedException();
+      }
+      rethrow;
+    }
+  }
+
+  /// Expone el mismo parseo tolerante que usan las búsquedas. Una fila dañada
+  /// se descarta sin impedir que se importe el resto de la playlist.
+  static YtTrack? parseTrackRow(dynamic row) => _parse(row);
+
+  static Future<List<YtTrack>> searchVideos(String query) =>
+      _search(query, _videosFilter);
 
   static Future<List<YtTrack>> _search(String query, String filter) async {
     dynamic data;
@@ -85,19 +124,28 @@ class YtMusicClient {
   static Future<dynamic> _request(String query, String filter) async {
     final api = await ready();
     try {
-      return await api.constructRequest('search', body: {'query': query, 'params': filter});
+      return await api.constructRequest(
+        'search',
+        body: {'query': query, 'params': filter},
+      );
     } catch (e) {
       // El paquete solo da el código dentro del texto. Insistir alarga el límite.
-      if (RegExp(r' - (403|429) - ').hasMatch('$e')) throw YtMusicLimitedException();
+      if (RegExp(r' - (403|429) - ').hasMatch('$e')) {
+        throw YtMusicLimitedException();
+      }
       rethrow;
     }
   }
 
   static YtTrack? _parse(dynamic row) {
-    final videoId = traverseString(row, ['playNavigationEndpoint', 'videoId']) ??
+    final videoId =
+        traverseString(row, ['playNavigationEndpoint', 'videoId']) ??
         traverseString(row, ['watchEndpoint', 'videoId']) ??
         '';
-    final runs = traverseList(row, ['flexColumns', 'runs']).expand((e) => e is List ? e : [e]).toList();
+    final runs = traverseList(row, [
+      'flexColumns',
+      'runs',
+    ]).expand((e) => e is List ? e : [e]).toList();
     if (videoId.isEmpty || runs.isEmpty) return null;
 
     String text(dynamic run) => traverseString(run, ['text'])?.trim() ?? '';
@@ -109,16 +157,28 @@ class YtMusicClient {
     // Los enlaces de artista empiezan por UC. Sin enlace, el primer texto que
     // no sea separador, tipo de resultado ni duración.
     const labels = {'song', 'video', 'canción', 'episode', 'episodio'};
-    final artistRun = details
-            .where((run) => (traverseString(run, ['browseId']) ?? '').startsWith('UC') && text(run).isNotEmpty)
+    final artistRun =
+        details
+            .where(
+              (run) =>
+                  (traverseString(run, ['browseId']) ?? '').startsWith('UC') &&
+                  text(run).isNotEmpty,
+            )
             .firstOrNull ??
         details.where((run) {
           final value = text(run);
-          return value.length > 1 && !labels.contains(value.toLowerCase()) && !durationPattern.hasMatch(value);
+          return value.length > 1 &&
+              !labels.contains(value.toLowerCase()) &&
+              !durationPattern.hasMatch(value);
         }).firstOrNull;
-    final durationText = details.map(text).where(durationPattern.hasMatch).firstOrNull;
+    final durationText = details
+        .map(text)
+        .where(durationPattern.hasMatch)
+        .firstOrNull;
 
-    final thumbnail = traverseList(row, ['thumbnails']).whereType<Map>().lastOrNull?['url'];
+    final thumbnail = traverseList(row, [
+      'thumbnails',
+    ]).whereType<Map>().lastOrNull?['url'];
     return (
       videoId: videoId,
       title: title,
@@ -131,7 +191,8 @@ class YtMusicClient {
   static int _seconds(String text) =>
       text.split(':').fold(0, (total, part) => total * 60 + int.parse(part));
 
-  static String largeArtwork(String url) => url.replaceFirst(RegExp(r'=w\d+-h\d+.*'), '=w1080-h1080');
+  static String largeArtwork(String url) =>
+      url.replaceFirst(RegExp(r'=w\d+-h\d+.*'), '=w1080-h1080');
 
   /// true si [url] es la miniatura de un video y no la portada de la canción.
   static bool isVideoThumbnail(String url) => url.contains('ytimg.com');
@@ -140,10 +201,18 @@ class YtMusicClient {
   /// en YouTube Music y luego en iTunes. Exige que coincidan título y artista;
   /// si no hay ninguna segura, devuelve null.
   static Future<String?> findCover(String title, String? artist) async {
-    final singer = (artist ?? '').replaceAll(RegExp(r'\s+-\s+Topic$|VEVO$'), '').trim();
-    final cleanTitle = title.replaceAll(_bracketed, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final singer = (artist ?? '')
+        .replaceAll(RegExp(r'\s+-\s+Topic$|VEVO$'), '')
+        .trim();
+    final cleanTitle = title
+        .replaceAll(_bracketed, ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     final name = cleanTitle.isEmpty ? title : cleanTitle;
-    final query = singer.isEmpty || name.toLowerCase().contains(singer.toLowerCase()) ? name : '$singer $name';
+    final query =
+        singer.isEmpty || name.toLowerCase().contains(singer.toLowerCase())
+        ? name
+        : '$singer $name';
 
     final wanted = ' ${normalizeMusicText('$title $singer')} ';
     bool mentions(String value) {
@@ -155,10 +224,18 @@ class YtMusicClient {
       try {
         final candidates = (await search(query))
             .take(10)
-            .where((t) => t.artworkUrl != null && !isVideoThumbnail(t.artworkUrl!) && mentions(t.artist))
+            .where(
+              (t) =>
+                  t.artworkUrl != null &&
+                  !isVideoThumbnail(t.artworkUrl!) &&
+                  mentions(t.artist),
+            )
             .toList();
-        final match = candidates.where((t) => mentions(t.title)).firstOrNull ??
-            candidates.where((t) => mentions(t.title.replaceAll(_bracketed, ' '))).firstOrNull;
+        final match =
+            candidates.where((t) => mentions(t.title)).firstOrNull ??
+            candidates
+                .where((t) => mentions(t.title.replaceAll(_bracketed, ' ')))
+                .firstOrNull;
         if (match != null) return match.artworkUrl;
       } catch (e) {
         debugPrint('Portada no disponible en una fuente: $e');
@@ -172,10 +249,19 @@ class YtMusicClient {
   static Future<List<YtTrack>> _searchItunes(String query) async {
     final response = await Dio().get<String>(
       'https://itunes.apple.com/search',
-      queryParameters: {'term': query, 'media': 'music', 'entity': 'song', 'limit': 10},
-      options: Options(responseType: ResponseType.plain, receiveTimeout: const Duration(seconds: 10)),
+      queryParameters: {
+        'term': query,
+        'media': 'music',
+        'entity': 'song',
+        'limit': 10,
+      },
+      options: Options(
+        responseType: ResponseType.plain,
+        receiveTimeout: const Duration(seconds: 10),
+      ),
     );
-    final results = (jsonDecode(response.data!) as Map<String, dynamic>)['results'] as List;
+    final results =
+        (jsonDecode(response.data!) as Map<String, dynamic>)['results'] as List;
     return [
       for (final item in results.whereType<Map<String, dynamic>>())
         (
@@ -183,7 +269,10 @@ class YtMusicClient {
           title: '${item['trackName'] ?? ''}',
           artist: '${item['artistName'] ?? ''}',
           seconds: null,
-          artworkUrl: (item['artworkUrl100'] as String?)?.replaceFirst('100x100', '1000x1000'),
+          artworkUrl: (item['artworkUrl100'] as String?)?.replaceFirst(
+            '100x100',
+            '1000x1000',
+          ),
         ),
     ];
   }
