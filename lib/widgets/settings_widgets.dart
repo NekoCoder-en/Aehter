@@ -11,7 +11,10 @@ class SettingsPage extends StatelessWidget {
   /// Botón fijo en la esquina inferior derecha.
   final Widget? corner;
 
-  const SettingsPage({super.key, required this.title, required this.children, this.actions, this.corner});
+  /// Barra fija inferior, por ejemplo para la acción principal.
+  final Widget? bottom;
+
+  const SettingsPage({super.key, required this.title, required this.children, this.actions, this.corner, this.bottom});
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +31,7 @@ class SettingsPage extends StatelessWidget {
         ),
         actions: actions,
       ),
+      bottomNavigationBar: bottom,
       body: SafeArea(
         top: false,
         child: Stack(

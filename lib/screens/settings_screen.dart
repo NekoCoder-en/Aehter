@@ -13,6 +13,7 @@ import '../widgets/equalizer_curve.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/song_artwork.dart';
 import 'equalizer_screen.dart';
+import 'music_import_screen.dart';
 
 void _push(BuildContext context, Widget screen) {
   Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
@@ -34,6 +35,8 @@ class SettingsScreen extends StatelessWidget {
       ),
       children: const [
         _EqualizerCard(),
+        SizedBox(height: 12),
+        _MusicImportCard(),
         SizedBox(height: 12),
         _CoversCard(),
       ],
@@ -57,7 +60,10 @@ class _EqualizerCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  SettingsIcon(Icons.equalizer_rounded, active: equalizer.enabled),
+                  SettingsIcon(
+                    Icons.equalizer_rounded,
+                    active: equalizer.enabled,
+                  ),
                   const SizedBox(width: 14),
                   Expanded(
                     child: SettingsLabel(
@@ -65,12 +71,15 @@ class _EqualizerCard extends StatelessWidget {
                       subtitle: unavailable
                           ? 'No disponible en este teléfono'
                           : equalizer.enabled
-                              ? equalizer.presetName
-                              : 'Desactivado',
+                          ? equalizer.presetName
+                          : 'Desactivado',
                     ),
                   ),
                   if (equalizer.isSupported)
-                    SettingsSwitch(value: equalizer.enabled, onChanged: equalizer.setEnabled),
+                    SettingsSwitch(
+                      value: equalizer.enabled,
+                      onChanged: equalizer.setEnabled,
+                    ),
                 ],
               ),
               if (equalizer.isSupported) ...[
@@ -88,6 +97,31 @@ class _EqualizerCard extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _MusicImportCard extends StatelessWidget {
+  const _MusicImportCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsCard(
+      onTap: () => _push(context, const MusicImportScreen()),
+      child: const Row(
+        children: [
+          SettingsIcon(Icons.playlist_add_rounded),
+          SizedBox(width: 14),
+          Expanded(
+            child: SettingsLabel(
+              title: 'Importar música',
+              subtitle:
+                  'Spotify, YouTube Music, Deezer, Apple Music o archivos',
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: Colors.white38),
+        ],
+      ),
     );
   }
 }
@@ -110,16 +144,23 @@ class _CoverStats {
       if (url == null) continue;
       withCover++;
       if (samples.length < 3) {
-        final artist = metadata?['artist']?.toString().trim().toLowerCase() ?? '';
+        final artist =
+            metadata?['artist']?.toString().trim().toLowerCase() ?? '';
         samples.putIfAbsent(artist, () => (id: song.id, url: url));
       }
     }
-    return _CoverStats._(manager.songs.length, withCover, samples.values.toList());
+    return _CoverStats._(
+      manager.songs.length,
+      withCover,
+      samples.values.toList(),
+    );
   }
 
   double get progress => total == 0 ? 0 : withCover / total;
 
-  String get label => total == 0 ? 'Aún no hay canciones' : '$withCover de $total canciones con portada';
+  String get label => total == 0
+      ? 'Aún no hay canciones'
+      : '$withCover de $total canciones con portada';
 }
 
 class _CoversCard extends StatelessWidget {
@@ -128,7 +169,9 @@ class _CoversCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     context.select<AudioManager, int>((m) => m.libraryVersion);
-    final syncing = context.select<AudioManager, bool>((m) => m.isSyncingCovers);
+    final syncing = context.select<AudioManager, bool>(
+      (m) => m.isSyncingCovers,
+    );
     final stats = _CoverStats.of(context.read<AudioManager>());
 
     return SettingsCard(
@@ -143,7 +186,10 @@ class _CoversCard extends StatelessWidget {
                 _CoverStack(samples: stats.samples, size: 44),
               const SizedBox(width: 14),
               Expanded(
-                child: SettingsLabel(title: 'Portadas', subtitle: syncing ? 'Buscando portadas…' : stats.label),
+                child: SettingsLabel(
+                  title: 'Portadas',
+                  subtitle: syncing ? 'Buscando portadas…' : stats.label,
+                ),
               ),
               const Icon(Icons.chevron_right_rounded, color: Colors.white38),
             ],
@@ -177,7 +223,13 @@ class _CoverStack extends StatelessWidget {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(size * 0.22),
-                  boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 6, offset: Offset(2, 0))],
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black54,
+                      blurRadius: 6,
+                      offset: Offset(2, 0),
+                    ),
+                  ],
                 ),
                 child: SongArtwork(
                   songId: samples[i].id,
@@ -279,7 +331,9 @@ class _CoverSettingsScreenState extends State<CoverSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     context.select<AudioManager, int>((m) => m.libraryVersion);
-    final syncing = context.select<AudioManager, bool>((m) => m.isSyncingCovers);
+    final syncing = context.select<AudioManager, bool>(
+      (m) => m.isSyncingCovers,
+    );
     final stats = _CoverStats.of(context.read<AudioManager>());
     final unprotected = context.read<AudioManager>().unprotectedSongs;
     final enabled = !syncing && !_busy;
@@ -299,7 +353,11 @@ class _CoverSettingsScreenState extends State<CoverSettingsScreen> {
               Text(
                 stats.label,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               const SizedBox(height: 14),
               _CoverProgress(value: stats.progress),
@@ -313,19 +371,26 @@ class _CoverSettingsScreenState extends State<CoverSettingsScreen> {
                     foregroundColor: Colors.black,
                     disabledBackgroundColor: Colors.white10,
                     disabledForegroundColor: Colors.white54,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                   onPressed: enabled ? () => _run(_update) : null,
                   icon: const Icon(Icons.sync_rounded, size: 20),
                   label: Text(
                     syncing ? 'Buscando portadas…' : 'Actualizar portadas',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),
               const SizedBox(height: 10),
               Text(
-                syncing ? 'Puedes salir de aquí, la búsqueda sigue.' : 'Busca las que faltan y mejora las borrosas.',
+                syncing
+                    ? 'Puedes salir de aquí, la búsqueda sigue.'
+                    : 'Busca las que faltan y mejora las borrosas.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white54, fontSize: 13),
               ),
@@ -343,7 +408,8 @@ class _CoverSettingsScreenState extends State<CoverSettingsScreen> {
                 Expanded(
                   child: SettingsLabel(
                     title: 'Proteger mis canciones',
-                    subtitle: 'Guarda artista y portada dentro de $unprotected '
+                    subtitle:
+                        'Guarda artista y portada dentro de $unprotected '
                         '${unprotected == 1 ? 'canción' : 'canciones'}, para no perderlos si desinstalas la app',
                   ),
                 ),
@@ -388,7 +454,12 @@ class _CoverAction extends StatelessWidget {
   final String subtitle;
   final VoidCallback? onTap;
 
-  const _CoverAction({required this.icon, required this.title, required this.subtitle, required this.onTap});
+  const _CoverAction({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
