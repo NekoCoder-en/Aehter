@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Solo datos ligeros. Con las portadas se pasaba del límite de 25 MB de
+     Google y no se respaldaba nada; las portadas van dentro de las canciones. -->
+<full-backup-content>
+    <include domain="root" path="app_flutter/metadata_registry.json" />
+    <include domain="root" path="app_flutter/playlists.json" />
+    <include domain="sharedpref" path="." />
+</full-backup-content>

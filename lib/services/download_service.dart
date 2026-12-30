@@ -8,6 +8,7 @@ import 'package:screen_recorder/services/audio_manager.dart';
 import 'package:screen_recorder/services/internet_archive_download_service.dart';
 import 'package:screen_recorder/services/lyrics_service.dart';
 import 'package:screen_recorder/services/youtube_stream_service.dart';
+import 'package:screen_recorder/services/yt_music_client.dart';
 import 'package:screen_recorder/utils/audio_tag_utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -311,10 +312,17 @@ class DownloadService {
       String? localArtworkPath;
       if (artworkUrl != null && artworkUrl.isNotEmpty) {
         try {
-          final hdArtworkUrl = artworkUrl.replaceFirst(
-            RegExp(r'=w\d+-h\d+.*'),
-            '=w1080-h1080',
-          );
+          String hdArtworkUrl = YtMusicClient.largeArtwork(artworkUrl);
+          // Con miniatura de video, buscar la portada real de la canción.
+          if (YtMusicClient.isVideoThumbnail(hdArtworkUrl)) {
+            try {
+              hdArtworkUrl =
+                  await YtMusicClient.findCover(title, artistName) ??
+                  hdArtworkUrl;
+            } catch (e) {
+              debugPrint('No se pudo buscar la portada: $e');
+            }
+          }
           final res = await _dio.get<List<int>>(
             hdArtworkUrl,
             options: Options(responseType: ResponseType.bytes),
@@ -338,6 +346,8 @@ class DownloadService {
         }
       }
 
+      // Con los datos dentro de la canción, sobreviven a desinstalar la app.
+      bool embedded = false;
       try {
         await AudioTagUtils.write(
           finalSavePath,
@@ -348,6 +358,7 @@ class DownloadService {
               ? [Uint8List.fromList(artworkBytes)]
               : [],
         );
+        embedded = artworkBytes != null;
       } catch (e) {
         debugPrint('Error escribiendo etiquetas M4A: $e');
       }
@@ -360,6 +371,7 @@ class DownloadService {
           'album': ?albumName,
           'artworkUrl': localArtworkPath ?? artworkUrl,
           'coverSearched': true,
+          if (embedded) 'embedded': true,
           'videoId': videoId,
         },
       });

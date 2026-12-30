@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:screen_recorder/services/aether_channel.dart';
 
 /// Lectura/escritura de etiquetas (ID3, MP4...) con audio_metadata_reader,
 /// que es Dart puro: reemplaza a audiotags, cuya librería nativa
@@ -27,6 +28,11 @@ class AudioTagUtils {
     String? album,
     required List<Uint8List> covers,
   }) {
+    // El paquete solo reemplaza etiquetas que ya existan, y los M4A que crea
+    // Android no las traen: ahí no guardaba nada ni avisaba.
+    if (path.toLowerCase().endsWith('.m4a')) {
+      return AetherChannel.writeTags(path, title: title, artist: artist, album: album, cover: covers.firstOrNull);
+    }
     return Isolate.run(() {
       updateMetadata(File(path), (metadata) {
         metadata.setTitle(title);

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
-import 'package:dart_ytmusic_api/dart_ytmusic_api.dart' as ytmusic;
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../../services/yt_music_client.dart';
 import '../../theme/app_colors.dart';
 
 /// Fila de círculos de artista mostrada en la hoja de opciones del reproductor.
@@ -78,8 +78,7 @@ class _ArtistAvatarState extends State<_ArtistAvatar> {
     // con nombres cortos/ambiguos (ej. "Ado") donde la búsqueda de canales
     // devuelve resultados sin relación con la artista real.
     try {
-      final ytm = ytmusic.YTMusic();
-      await ytm.initialize();
+      final ytm = await YtMusicClient.ready();
       final normalizedName = name.trim().toLowerCase();
 
       // Hay muchos perfiles duplicados con el mismo nombre (autogenerados, de

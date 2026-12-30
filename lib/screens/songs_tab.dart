@@ -11,6 +11,7 @@ import '../widgets/alphabet_sidebar.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/song_artwork.dart';
+import '../widgets/song_info_sheet.dart';
 import '../widgets/song_row.dart';
 import 'settings_screen.dart';
 
@@ -158,7 +159,7 @@ class _SongsTabState extends State<SongsTab> with WidgetsBindingObserver {
         _SongEntry(
           song: song,
           title: manager.displayTitle(song),
-          artist: manager.simulatedMetadata[song.data]?['artist']?.toString() ?? song.artist ?? 'Desconocido',
+          artist: manager.displayArtist(song),
           artworkUrl: manager.simulatedMetadata[song.data]?['artworkUrl']?.toString(),
         ),
     ]..sort((a, b) => a.sortKey.compareTo(b.sortKey));
@@ -483,6 +484,15 @@ class _SongsTabState extends State<SongsTab> with WidgetsBindingObserver {
             const SizedBox(height: 4),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.edit_outlined, color: Colors.white70),
+              title: const Text('Corregir artista y portada'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                showSongInfoSheet(context, entry.song);
+              },
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
               leading: const Icon(Icons.visibility_off_outlined, color: Colors.white70),
               title: const Text('Ocultar canción'),
               onTap: () {
@@ -532,16 +542,12 @@ class _SongsTabState extends State<SongsTab> with WidgetsBindingObserver {
     );
     if (confirmed != true) return;
 
-    final deleted = await manager.deleteSong(entry.song.data);
+    final deleted = await manager.deleteSong(entry.song);
     if (!mounted) return;
     if (deleted) {
       AppToast.show(context, 'Canción eliminada: ${entry.title}', type: AppToastType.success);
     } else {
-      AppToast.show(
-        context,
-        'Se quitó de la lista, pero Android no dejó borrar el archivo',
-        type: AppToastType.error,
-      );
+      AppToast.show(context, 'No se borró: ${entry.title}', type: AppToastType.error);
     }
   }
 }

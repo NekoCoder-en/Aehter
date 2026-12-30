@@ -56,9 +56,33 @@ web/build/
 
 # Debug/scratch files
 david_search.json
+.debug/
+.public_download/
+flutter_*.png
+
+# Pruebas y evidencias locales (no subir)
+test/
+tests/
+integration_test/
+
 # Widget Preview related
 .widget_preview/
 
-# Herramientas locales (no subir)
+# Herramientas, instrucciones y skills de IA (no subir)
 .ai-tools/
-HANDOFF.md
+.tools/
+.claude/
+.cursor/
+.codex/
+.gemini/
+.augment/
+.codeium/
+.continue/
+.roo/
+.windsurf/
+skills/
+.skills/
+**/AGENTS.md
+**/CLAUDE.md
+**/HANDOFF.md
+**/SKILL.md

@@ -14,6 +14,9 @@ void main() async {
     androidNotificationChannelName: 'Reproducción',
     androidNotificationOngoing: false,
     androidNotificationIcon: 'drawable/ic_notification',
+    // La portada de la notificación no necesita ir a 1080 px.
+    artDownscaleWidth: 480,
+    artDownscaleHeight: 480,
   );
 
   final playlistManager = PlaylistManager();

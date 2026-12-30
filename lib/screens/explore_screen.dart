@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:dart_ytmusic_api/dart_ytmusic_api.dart' as ytmusic;
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:just_audio/just_audio.dart' show ProcessingState;
@@ -15,6 +14,7 @@ import '../services/audio_manager.dart';
 import '../services/download_manager.dart';
 import '../services/music_brainz_service.dart';
 import '../services/youtube_stream_service.dart';
+import '../services/yt_music_client.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/downloads_sheet.dart';
@@ -30,7 +30,6 @@ class ExploreScreen extends StatefulWidget {
 class _ExploreScreenState extends State<ExploreScreen> {
   final TextEditingController _searchController = TextEditingController();
   final YouTubeStreamService _ytStreams = YouTubeStreamService();
-  final ytmusic.YTMusic _ytm = ytmusic.YTMusic();
   final MusicBrainzService _musicBrainz = MusicBrainzService();
 
   List<Map<String, dynamic>> _searchResults = [];
@@ -40,8 +39,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
   bool _isLoadingAlbum = false;
   bool _isSearching = false;
   bool _searchAlbumsMode = false;
-  bool _ytmReady = false;
-  Future<void>? _ytmInitFuture;
 
   String? _previewingId;
   bool _previewLoading = false;
@@ -51,7 +48,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
   @override
   void initState() {
     super.initState();
-    _ensureYtmInitialized();
+    // Adelantar la conexión, para que la primera búsqueda sea rápida.
+    YtMusicClient.ready().ignore();
     AudioManager().addListener(_onAudioManagerChanged);
     _playerStateSub = AudioManager().audioPlayer.playerStateStream.listen((
       state,
@@ -71,19 +69,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
     if (!AudioManager().isPreviewingExternal) {
       setState(() => _previewingId = null);
     }
-  }
-
-  Future<void> _ensureYtmInitialized() async {
-    if (_ytmReady) return;
-    await (_ytmInitFuture ??= _ytm
-        .initialize()
-        .then((_) {
-          _ytmReady = true;
-        })
-        .catchError((e) {
-          _ytmInitFuture = null;
-          debugPrint('Error inicializando YTMusic: $e');
-        }));
   }
 
   Future<void> _togglePreview(Map<String, dynamic> songData) async {
@@ -249,65 +234,35 @@ class _ExploreScreenState extends State<ExploreScreen> {
           _isSearching = false;
         });
       } else {
-        await _ensureYtmInitialized();
-
-        // searchSongs() y searchVideos() devuelven artista y duración reales;
-        // search() genérico de dart_ytmusic_api tiene un bug de columnas que
-        // pone la duración como nombre de artista ("3:44 • 3:44") o duración 0:00.
-        List<ytmusic.SongDetailed> songs = [];
-        List<ytmusic.VideoDetailed> videos = [];
-        try {
-          final res = await Future.wait([
-            _ytm.searchSongs(query),
-            _ytm.searchVideos(query),
-          ]);
-          songs = res[0] as List<ytmusic.SongDetailed>;
-          videos = res[1] as List<ytmusic.VideoDetailed>;
-        } catch (e) {
-          debugPrint(
-            'YTM searchSongs/searchVideos falló, usando respaldo YT: $e',
-          );
+        // Por separado: si una de las dos falla, se muestra la otra.
+        Future<List<YtTrack>> orEmpty(Future<List<YtTrack>> search) async {
+          try {
+            return await search;
+          } catch (e) {
+            debugPrint('Búsqueda en YouTube Music falló: $e');
+            return const [];
+          }
         }
+
+        final (songs, videos) = await (
+          orEmpty(YtMusicClient.searchSongs(query)),
+          orEmpty(YtMusicClient.searchVideos(query)),
+        ).wait;
 
         final List<Map<String, dynamic>> parsedResults = [];
         final Set<String> seenIds = {};
-
-        for (final res in songs) {
-          if (res.videoId.isEmpty || !seenIds.add(res.videoId)) continue;
-          parsedResults.add({
-            'id': res.videoId,
-            'title': res.name,
-            'author': res.artist.name,
-            'duration': res.duration != null
-                ? Duration(seconds: res.duration!)
-                : null,
-            'thumbnail': res.thumbnails.isNotEmpty
-                ? res.thumbnails.last.url.replaceFirst(
-                    RegExp(r'=w\d+-h\d+.*'),
-                    '=w1080-h1080',
-                  )
-                : 'https://i.ytimg.com/vi/${res.videoId}/hqdefault.jpg',
-            'type': 'song',
-          });
-        }
-
-        for (final res in videos) {
-          if (res.videoId.isEmpty || !seenIds.add(res.videoId)) continue;
-          parsedResults.add({
-            'id': res.videoId,
-            'title': res.name,
-            'author': res.artist.name,
-            'duration': res.duration != null
-                ? Duration(seconds: res.duration!)
-                : null,
-            'thumbnail': res.thumbnails.isNotEmpty
-                ? res.thumbnails.last.url.replaceFirst(
-                    RegExp(r'=w\d+-h\d+.*'),
-                    '=w1080-h1080',
-                  )
-                : 'https://i.ytimg.com/vi/${res.videoId}/hqdefault.jpg',
-            'type': 'video',
-          });
+        for (final (type, tracks) in [('song', songs), ('video', videos)]) {
+          for (final track in tracks) {
+            if (!seenIds.add(track.videoId)) continue;
+            parsedResults.add({
+              'id': track.videoId,
+              'title': track.title,
+              'author': track.artist,
+              'duration': track.seconds == null ? null : Duration(seconds: track.seconds!),
+              'thumbnail': track.artworkUrl ?? 'https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg',
+              'type': type,
+            });
+          }
         }
 
         // Respaldo con búsqueda directa de YouTube si YTMusic no devolvió nada.
@@ -323,6 +278,12 @@ class _ExploreScreenState extends State<ExploreScreen> {
               'thumbnail': v.thumbnails.highResUrl,
               'type': 'video',
             });
+          }
+          if (mounted && parsedResults.isNotEmpty) {
+            AppToast.show(
+              context,
+              'YouTube Music no respondió; estos resultados son de YouTube',
+            );
           }
         }
 
@@ -904,10 +865,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
     final title = (songData['searchTitle'] ?? songData['title']) as String;
     final query = '${songData['author'] ?? ''} $title'.trim();
     try {
-      await _ensureYtmInitialized();
-      final results = (await _ytm.searchSongs(
-        query,
-      )).where((r) => r.videoId.isNotEmpty).toList();
+      final results = await YtMusicClient.searchSongs(query);
       final expected = songData['duration'] as Duration?;
       final match =
           (expected == null
@@ -915,8 +873,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
               : results
                     .where(
                       (r) =>
-                          r.duration != null &&
-                          (r.duration! - expected.inSeconds).abs() <= 5,
+                          r.seconds != null &&
+                          (r.seconds! - expected.inSeconds).abs() <= 5,
                     )
                     .firstOrNull) ??
           results.firstOrNull;

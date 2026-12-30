@@ -41,12 +41,27 @@ class _FullPlayerState extends State<FullPlayer> {
   int? _lastSongId;
   bool _isQueueExpanded = false;
   bool _showKaraoke = false;
+  double _artworkSize = 0;
 
   Future<void> _updateColor(int songId, String? artworkUrl) async {
     _lastSongId = songId;
     final color = await ImageUtils.getDominantColor(songId, imageUrl: artworkUrl);
     // Puede haber cambiado la canción mientras se calculaba.
     if (mounted && _lastSongId == songId) setState(() => _bgColor = color);
+  }
+
+  /// Prepara las portadas de la canción anterior y la siguiente, para que al
+  /// cambiar ya estén listas.
+  void _precacheNeighbors() {
+    if (!mounted || _artworkSize <= 0) return;
+    final manager = context.read<AudioManager>();
+    final player = manager.audioPlayer;
+    for (final index in {player.nextIndex, player.previousIndex}) {
+      if (index == null || index < 0 || index >= manager.queue.length) continue;
+      final url = manager.simulatedMetadata[manager.queue[index].data]?['artworkUrl']?.toString();
+      SongArtwork.precache(context, url, PlayerArtwork.thumbnailSize);
+      SongArtwork.precache(context, url, _artworkSize);
+    }
   }
 
   void _showOptions(String title, String artist, String? artworkUrl) {
@@ -77,12 +92,16 @@ class _FullPlayerState extends State<FullPlayer> {
         id: song.id,
         path: song.data,
         title: m.displayTitle(song),
-        artist: metadata?['artist']?.toString() ?? song.artist ?? 'Desconocido',
+        artist: m.displayArtist(song),
         artwork: metadata?['artworkUrl']?.toString(),
       );
     });
     if (song == null) return const SizedBox.shrink();
-    if (song.id != _lastSongId) unawaited(_updateColor(song.id, song.artwork));
+    if (song.id != _lastSongId) {
+      unawaited(_updateColor(song.id, song.artwork));
+      // Después de la animación de apertura o del cambio, para no estorbarle.
+      Future.delayed(const Duration(milliseconds: 500), _precacheNeighbors);
+    }
 
     final isFavorite = context.select<PlaylistManager, bool>((p) => p.isFavorite(song.path));
 
@@ -250,6 +269,7 @@ class _FullPlayerState extends State<FullPlayer> {
     required String artist,
     required String? artworkUrl,
   }) {
+    _artworkSize = size;
     return _ArtworkVisibility(
       key: widget.artworkKey,
       transition: widget.artworkTransition,
@@ -264,7 +284,15 @@ class _FullPlayerState extends State<FullPlayer> {
           borderRadius: BorderRadius.circular(FullPlayer.artworkRadius),
           child: Stack(
             children: [
-              PlayerArtwork(songId: songId, artworkUrl: artworkUrl, size: size),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                child: PlayerArtwork(
+                  key: ValueKey((songId, artworkUrl)),
+                  songId: songId,
+                  artworkUrl: artworkUrl,
+                  size: size,
+                ),
+              ),
               if (_showKaraoke)
                 Positioned.fill(
                   child: BackdropFilter(

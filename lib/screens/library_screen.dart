@@ -255,7 +255,7 @@ class PlaylistDetailScreen extends StatelessWidget {
               itemBuilder: (context, index) {
                 final song = playlistSongs[index];
                 final metadata = audioManager.simulatedMetadata[song.data];
-                final artist = metadata != null ? metadata['artist'] : (song.artist ?? "Desconocido");
+                final artist = audioManager.displayArtist(song);
                 final songTitle = metadata != null ? metadata['title'] : song.title;
                 final artworkUrl = metadata != null ? metadata['artworkUrl'] : null;
 
@@ -354,7 +354,7 @@ class HiddenSongsScreen extends StatelessWidget {
             itemBuilder: (context, index) {
               final song = hiddenSongs[index];
               final metadata = audioManager.simulatedMetadata[song.data];
-              final artist = metadata != null ? metadata['artist'] : (song.artist ?? "Desconocido");
+              final artist = audioManager.displayArtist(song);
               final songTitle = metadata != null ? metadata['title'] : song.title;
               final artworkUrl = metadata != null ? metadata['artworkUrl'] : null;
 

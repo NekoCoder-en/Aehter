@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:dart_ytmusic_api/dart_ytmusic_api.dart' as ytmusic;
+import 'package:screen_recorder/services/yt_music_client.dart';
 
 class SyncedLyric {
   final String text;
@@ -58,8 +59,7 @@ class LyricsService {
       }
 
       // 2. Not found locally, fetch from YT Music
-      final ytm = ytmusic.YTMusic();
-      await ytm.initialize();
+      final ytm = await YtMusicClient.ready();
       
       String cleanString(String input) {
         String s = input.replaceAll(RegExp(r'\(.*?(official|video|audio|lyric|en vivo|live).*?\)', caseSensitive: false), '');

@@ -108,7 +108,7 @@ class MiniPlayerContent extends StatelessWidget {
         id: song.id,
         path: song.data,
         title: m.displayTitle(song),
-        artist: metadata?['artist']?.toString() ?? song.artist ?? 'Desconocido',
+        artist: m.displayArtist(song),
         artwork: metadata?['artworkUrl']?.toString(),
       );
     });

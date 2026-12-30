@@ -1,56 +1,45 @@
 import 'dart:io';
-import 'dart:typed_data';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:palette_generator/palette_generator.dart';
 import 'package:on_audio_query/on_audio_query.dart';
+import 'package:palette_generator/palette_generator.dart';
 
 class ImageUtils {
-  static final Map<int, Color> _colorCache = {};
+  // Se guarda el cálculo, no solo el resultado: el mini reproductor y el
+  // completo lo piden a la vez y así se hace una sola vez.
+  static final Map<String, Future<Color>> _colors = {};
 
-  static Future<Color> getDominantColor(int songId, {String? imageUrl}) async {
-    if (_colorCache.containsKey(songId)) {
-      return _colorCache[songId]!;
-    }
+  static Future<Color> getDominantColor(int songId, {String? imageUrl}) =>
+      _colors.putIfAbsent('$songId|$imageUrl', () => _calculate(songId, imageUrl));
 
+  static Future<Color> _calculate(int songId, String? imageUrl) async {
     try {
-      ImageProvider imageProvider;
-      
-      if (imageUrl != null) {
-        if (imageUrl.startsWith('file://')) {
-          imageProvider = FileImage(File(imageUrl.replaceFirst('file://', '')));
-        } else {
-          imageProvider = NetworkImage(imageUrl);
-        }
+      final ImageProvider provider;
+      if (imageUrl == null) {
+        final artwork = await OnAudioQuery().queryArtwork(songId, ArtworkType.AUDIO, size: 200);
+        if (artwork == null || artwork.isEmpty) return Colors.grey.shade900;
+        provider = MemoryImage(artwork);
+      } else if (imageUrl.startsWith('file://')) {
+        provider = FileImage(File(imageUrl.replaceFirst('file://', '')));
       } else {
-        final Uint8List? artwork = await OnAudioQuery().queryArtwork(
-          songId,
-          ArtworkType.AUDIO,
-          size: 200,
-        );
-        if (artwork == null) return Colors.grey.shade900;
-        imageProvider = MemoryImage(artwork);
+        provider = CachedNetworkImageProvider(imageUrl);
       }
 
-      final PaletteGenerator paletteGenerator = await PaletteGenerator.fromImageProvider(
-        imageProvider,
-      );
-      Color color = paletteGenerator.darkMutedColor?.color ?? 
-                    paletteGenerator.darkVibrantColor?.color ?? 
-                    paletteGenerator.dominantColor?.color ?? 
-                    Colors.grey.shade900;
-      
-      // Ensure the color is dark enough so white text remains readable
-      HSLColor hsl = HSLColor.fromColor(color);
-      if (hsl.lightness > 0.3) {
-        color = hsl.withLightness(0.3).toColor();
-      }
-      
-      _colorCache[songId] = color;
-      return color;
+      // Con 64 px sobra para sacar el color. Antes se analizaba la portada de
+      // 1080 px y trababa la pantalla al cambiar de canción.
+      final palette = await PaletteGenerator.fromImageProvider(ResizeImage(provider, width: 64));
+      final color = palette.darkMutedColor?.color ??
+          palette.darkVibrantColor?.color ??
+          palette.dominantColor?.color ??
+          Colors.grey.shade900;
+
+      // Que sea lo bastante oscuro para que se lea el texto blanco.
+      final hsl = HSLColor.fromColor(color);
+      return hsl.lightness > 0.3 ? hsl.withLightness(0.3).toColor() : color;
     } catch (e) {
-      print("Error getting color: $e");
+      debugPrint('Error getting color: $e');
+      return Colors.grey.shade900;
     }
-
-    return Colors.grey.shade900;
   }
 }

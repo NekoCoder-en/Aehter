@@ -261,11 +261,27 @@ class _CoverSettingsScreenState extends State<CoverSettingsScreen> {
     }
   }
 
+  Future<void> _protect(AudioManager manager) async {
+    try {
+      final saved = await manager.protectSongs();
+      if (saved == null) return;
+      final left = manager.unprotectedSongs;
+      if (left == 0) {
+        _toast('Listo: $saved canciones protegidas', AppToastType.success);
+      } else {
+        _toast('Se protegieron $saved, faltaron $left', AppToastType.error);
+      }
+    } catch (e) {
+      _toast('No se pudieron proteger las canciones', AppToastType.error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     context.select<AudioManager, int>((m) => m.libraryVersion);
     final syncing = context.select<AudioManager, bool>((m) => m.isSyncingCovers);
     final stats = _CoverStats.of(context.read<AudioManager>());
+    final unprotected = context.read<AudioManager>().unprotectedSongs;
     final enabled = !syncing && !_busy;
 
     return SettingsPage(
@@ -317,6 +333,26 @@ class _CoverSettingsScreenState extends State<CoverSettingsScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (unprotected > 0) ...[
+          SettingsCard(
+            onTap: enabled ? () => _run(_protect) : null,
+            child: Row(
+              children: [
+                const SettingsIcon(Icons.shield_outlined),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: SettingsLabel(
+                    title: 'Proteger mis canciones',
+                    subtitle: 'Guarda artista y portada dentro de $unprotected '
+                        '${unprotected == 1 ? 'canción' : 'canciones'}, para no perderlos si desinstalas la app',
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,

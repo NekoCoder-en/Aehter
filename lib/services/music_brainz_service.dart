@@ -2,6 +2,7 @@ import 'package:dart_ytmusic_api/dart_ytmusic_api.dart' as ytmusic;
 import 'package:dart_ytmusic_api/utils/traverse.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:screen_recorder/services/yt_music_client.dart';
 
 class AlbumItem {
   final String id; // browseId de YTMusic (MPREb_...) o UUID de MusicBrainz
@@ -41,7 +42,6 @@ class AlbumTrackItem {
 
 class MusicBrainzService {
   final ytmusic.YTMusic _ytm = ytmusic.YTMusic();
-  bool _ytmInitialized = false;
 
   final Dio _dio = Dio(
     BaseOptions(
@@ -56,9 +56,7 @@ class MusicBrainzService {
   );
 
   Future<void> _ensureYtm() async {
-    if (_ytmInitialized) return;
-    await _ytm.initialize();
-    _ytmInitialized = true;
+    await YtMusicClient.ready();
   }
 
   String? _upgradeThumbUrl(String? raw) {

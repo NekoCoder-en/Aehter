@@ -25,10 +25,22 @@ class SongArtwork extends StatelessWidget {
     this.showPlaceholder = true,
   });
 
+  // Decodificar al tamaño en que se ve, no la portada completa.
+  static int _cacheWidth(BuildContext context, double size) =>
+      (size * MediaQuery.devicePixelRatioOf(context)).round();
+
+  static ImageProvider _fileProvider(String url, int cacheWidth) =>
+      ResizeImage(FileImage(File(url.replaceFirst('file://', ''))), width: cacheWidth);
+
+  /// Deja lista en memoria una portada guardada en el teléfono.
+  static Future<void> precache(BuildContext context, String? url, double size) async {
+    if (url == null || !url.startsWith('file://')) return;
+    await precacheImage(_fileProvider(url, _cacheWidth(context, size)), context, onError: (_, _) {});
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Decodificar al tamaño en que se ve, no la portada completa.
-    final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).round();
+    final cacheWidth = _cacheWidth(context, size);
     final url = artworkUrl;
 
     Widget embedded() => _EmbeddedArtwork(
@@ -42,9 +54,8 @@ class SongArtwork extends StatelessWidget {
     if (url == null) {
       image = embedded();
     } else if (url.startsWith('file://')) {
-      image = Image.file(
-        File(url.replaceFirst('file://', '')),
-        cacheWidth: cacheWidth,
+      image = Image(
+        image: _fileProvider(url, cacheWidth),
         fit: BoxFit.cover,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => embedded(),

@@ -1,6 +1,7 @@
 package com.example.screenrecorder.screen_recorder
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -35,6 +36,7 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         AetherChannel.register(flutterEngine.dartExecutor.binaryMessenger, applicationContext)
+        AetherChannel.attach(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -584,7 +586,13 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        AetherChannel.onActivityResult(requestCode, resultCode)
+    }
+
     override fun onDestroy() {
+        AetherChannel.detach(this)
         jsWebView?.destroy()
         jsWebView = null
         jsPageLoaded = false
