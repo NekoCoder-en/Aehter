@@ -12,6 +12,7 @@ import '../theme/app_colors.dart';
 String albumDownloadStatus(AlbumDownload album) {
   if (album.total == 0) return 'Preparando...';
   final done = '${album.completedCount} de ${album.total} canciones';
+  if (album.isWaitingForConnection) return '$done • Esperando conexión';
   if (album.isActive || album.failedCount == 0) return done;
   return '$done • ${album.failedCount} con error';
 }
@@ -58,6 +59,12 @@ class DownloadsSheet extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (manager.hasWaitingForConnection)
+                    IconButton(
+                      tooltip: 'Comprobar conexión y reanudar',
+                      icon: const Icon(Icons.wifi_rounded, color: Colors.amber),
+                      onPressed: manager.resumePendingDownloads,
+                    ),
                   if (manager.hasActiveDownloads)
                     TextButton(
                       onPressed: manager.cancelAll,
@@ -227,7 +234,11 @@ class _TaskTile extends StatelessWidget {
         ],
       );
     } else {
-      status = const Text('En cola...', style: TextStyle(color: Colors.grey));
+      final waiting = task.errorMessage?.startsWith('Sin internet') == true;
+      status = Text(
+        task.errorMessage ?? 'En cola...',
+        style: TextStyle(color: waiting ? Colors.amber : Colors.grey),
+      );
     }
 
     return ListTile(

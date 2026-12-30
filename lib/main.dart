@@ -10,7 +10,8 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.example.screenrecorder.screen_recorder.channel.audio',
+    androidNotificationChannelId:
+        'com.example.screenrecorder.screen_recorder.channel.audio',
     androidNotificationChannelName: 'Reproducción',
     androidNotificationOngoing: false,
     androidNotificationIcon: 'drawable/ic_notification',
@@ -21,17 +22,19 @@ void main() async {
 
   final playlistManager = PlaylistManager();
   await playlistManager.loadPlaylists();
+  final downloadManager = DownloadManager();
 
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => AudioManager()),
-        ChangeNotifierProvider(create: (_) => DownloadManager()),
+        ChangeNotifierProvider.value(value: downloadManager),
         ChangeNotifierProvider.value(value: playlistManager),
       ],
       child: const MyApp(),
     ),
   );
+  await downloadManager.restoreDownloads();
 }
 
 class MyApp extends StatelessWidget {

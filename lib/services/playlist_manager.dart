@@ -9,27 +9,26 @@ class PlaylistManager extends ChangeNotifier {
   PlaylistManager._internal();
 
   // Mapa de Name -> Lista de paths
-  Map<String, List<String>> playlists = {
-    'Favoritos': [],
-  };
+  Map<String, List<String>> playlists = {'Favoritos': []};
 
   Future<void> loadPlaylists() async {
     try {
       final directory = await getApplicationDocumentsDirectory();
       final file = File('${directory.path}/playlists.json');
       if (file.existsSync()) {
-        final data = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+        final data =
+            jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
         playlists.clear();
         data.forEach((key, value) {
           playlists[key] = List<String>.from(value);
         });
-        
+
         if (!playlists.containsKey('Favoritos')) {
           playlists['Favoritos'] = [];
         }
       }
     } catch (e) {
-      print("Error loading playlists: $e");
+      debugPrint('Error loading playlists: $e');
     }
     notifyListeners();
   }
@@ -41,7 +40,7 @@ class PlaylistManager extends ChangeNotifier {
       file.writeAsStringSync(jsonEncode(playlists));
       notifyListeners();
     } catch (e) {
-      print("Error saving playlists: $e");
+      debugPrint('Error saving playlists: $e');
     }
   }
 
@@ -72,6 +71,17 @@ class PlaylistManager extends ChangeNotifier {
         _savePlaylists();
       }
     }
+  }
+
+  void setPlaylistPaths(String playlistName, List<String> paths) {
+    if (!playlists.containsKey(playlistName)) {
+      playlists[playlistName] = [];
+    }
+    playlists[playlistName] = paths.fold<List<String>>([], (ordered, path) {
+      if (!ordered.contains(path)) ordered.add(path);
+      return ordered;
+    });
+    _savePlaylists();
   }
 
   void removeFromPlaylist(String playlistName, String path) {
