@@ -110,7 +110,10 @@ class AudioManager extends ChangeNotifier {
   // ("8fe98d9279c3539ed545de529..."). Títulos reales con números, como
   // "7 rings", no coinciden porque llevan letras.
   static final RegExp _numericNamePattern = RegExp(r'^[\d\s_\-.]{8,}$');
-  static final RegExp _hashNamePattern = RegExp(r'[0-9a-f]{16,}', caseSensitive: false);
+  static final RegExp _hashNamePattern = RegExp(
+    r'[0-9a-f]{16,}',
+    caseSensitive: false,
+  );
 
   bool _isJunkAudio(SongModel song) {
     final title = song.title.trim();
@@ -119,7 +122,9 @@ class AudioManager extends ChangeNotifier {
     final upperTitle = title.toUpperCase();
 
     for (final marker in _junkMarkers) {
-      if (upperTitle.contains(marker) || fileName.contains(marker) || artist.contains(marker)) {
+      if (upperTitle.contains(marker) ||
+          fileName.contains(marker) ||
+          artist.contains(marker)) {
         return true;
       }
     }
@@ -127,7 +132,8 @@ class AudioManager extends ChangeNotifier {
     if (_numericNamePattern.hasMatch(title)) return true;
     final hashMatch = _hashNamePattern.firstMatch(title);
     // Exigir al menos un dígito evita descartar palabras raras hechas solo de a-f.
-    if (hashMatch != null && hashMatch.group(0)!.contains(RegExp(r'\d'))) return true;
+    if (hashMatch != null && hashMatch.group(0)!.contains(RegExp(r'\d')))
+      return true;
 
     return false;
   }
@@ -138,91 +144,27 @@ class AudioManager extends ChangeNotifier {
     for (final separator in [' - ', '-', '_']) {
       if (filename.contains(separator)) {
         final parts = filename.split(separator);
-        return (artist: parts[0].trim(), title: parts.sublist(1).join(separator).trim());
+        return (
+          artist: parts[0].trim(),
+          title: parts.sublist(1).join(separator).trim(),
+        );
       }
     }
     return (artist: 'Unknown Artist', title: filename);
   }
 
-  /// Antes, un fallo de red contaba como "ya buscada" y esas canciones se
-  /// quedaban sin datos para siempre. Las vuelve a buscar una sola vez.
-  Future<void> _retryUnknownSongsOnce() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool('cover_retry_v2_done') ?? false) return;
-    for (final meta in simulatedMetadata.values) {
-      if (meta['artworkUrl'] == null || _isUnknownArtist(meta['artist'] as String?)) meta.remove('coverSearched');
-    }
-    await prefs.setBool('cover_retry_v2_done', true);
-  }
-
-  /// Versiones anteriores de "Actualizar portadas" tomaban el primer resultado
-  /// de YouTube Music aunque fuera de otro artista (p. ej. el "Feel Me" de
-  /// Trueno quedó como el de Sech) y lo escribían en el registro y en el ID3.
-  /// Esto deshace ese daño una sola vez: si una canción tiene portada
-  /// sincronizada y su artista no aparece en el nombre del archivo, se vuelve
-  /// a lo que dice el nombre del archivo y se quita la portada equivocada.
-  /// Las descargas de la app (AppRec) se excluyen: ahí el artista viene de
-  /// YouTube y el archivo solo lleva el título.
-  Future<void> _repairMismatchedMetadataOnce() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool('metadata_repair_v1_done') ?? false) return;
-
-    final docDir = await getApplicationDocumentsDirectory();
-    final coversPath = '${docDir.path}/covers/';
-    int repaired = 0;
-
-    for (final song in songs) {
-      if (song.data.contains('/AppRec/')) continue;
-      final meta = simulatedMetadata[song.data];
-      final artworkUrl = meta?['artworkUrl']?.toString() ?? '';
-      final artist = meta?['artist'] as String?;
-      if (meta == null || !artworkUrl.startsWith('file://$coversPath') || _isUnknownArtist(artist)) continue;
-
-      final fileInfo = ' ${_normalizeForMatch(song.data.split('/').last)} ';
-      if (fileInfo.contains(' ${_normalizeForMatch(artist!)} ')) continue;
-
-      final parsed = _parseFileName(song.data);
-      simulatedMetadata[song.data] = {
-        'artist': parsed.artist,
-        'title': parsed.title,
-        'artworkUrl': null,
-      };
-      repaired++;
-
-      // Quitar también del ID3 el título/artista/portada ajenos, conservando
-      // el resto de campos.
-      try {
-        await AudioTagUtils.write(
-          song.data,
-          title: parsed.title,
-          artist: _isUnknownArtist(parsed.artist) ? null : parsed.artist,
-          covers: [],
-        );
-        await audioQuery.scanMedia(song.data).timeout(const Duration(seconds: 5));
-      } catch (e) {
-        print("Error restoring ID3 for ${song.data}: $e");
-      }
-    }
-
-    if (repaired > 0) {
-      // Esas entradas quedan sin 'coverSearched', así que la sincronización
-      // automática les vuelve a buscar portada, ya con la búsqueda estricta.
-      print("Metadatos restaurados desde el nombre de archivo: $repaired canciones.");
-    }
-    await prefs.setBool('metadata_repair_v1_done', true);
-  }
-
   /// Lista guardada de la última vez, para mostrarla al instante al abrir.
-  Future<File> _songsCacheFile() async =>
-      File('${(await getApplicationDocumentsDirectory()).path}/songs_cache.json');
+  Future<File> _songsCacheFile() async => File(
+    '${(await getApplicationDocumentsDirectory()).path}/songs_cache.json',
+  );
 
   List<SongModel> _visibleSongs(Iterable<SongModel> all) => all.where((song) {
-        if (_isJunkAudio(song)) return false;
-        if (hiddenSongs.contains(song.data)) return false;
-        if (deletedSongs.contains(song.data)) return false;
+    if (_isJunkAudio(song)) return false;
+    if (hiddenSongs.contains(song.data)) return false;
+    if (deletedSongs.contains(song.data)) return false;
 
-        return true;
-      }).toList();
+    return true;
+  }).toList();
 
   Future<void> loadSongs() async {
     isLoadingSongs = true;
@@ -249,7 +191,10 @@ class AudioManager extends ChangeNotifier {
           final coversPath = '${directory.path}/covers/';
           if (!Directory(coversPath).existsSync()) {
             for (final meta in simulatedMetadata.values) {
-              if (meta['artworkUrl']?.toString().startsWith('file://$coversPath') ?? false) {
+              if (meta['artworkUrl']?.toString().startsWith(
+                    'file://$coversPath',
+                  ) ??
+                  false) {
                 meta['artworkUrl'] = null;
                 meta.remove('coverSearched');
               }
@@ -276,7 +221,10 @@ class AudioManager extends ChangeNotifier {
           final cache = await _songsCacheFile();
           if (cache.existsSync()) {
             savedSongs = cache.readAsStringSync();
-            songs = _visibleSongs([for (final info in jsonDecode(savedSongs) as List) SongModel(info as Map)]);
+            songs = _visibleSongs([
+              for (final info in jsonDecode(savedSongs) as List)
+                SongModel(info as Map),
+            ]);
             if (songs.isNotEmpty) _notifyLibraryChanged();
           }
         } catch (e) {
@@ -293,7 +241,9 @@ class AudioManager extends ChangeNotifier {
         );
         songs = _visibleSongs(allSongs);
 
-        final currentSongs = jsonEncode([for (final song in allSongs) song.getMap]);
+        final currentSongs = jsonEncode([
+          for (final song in allSongs) song.getMap,
+        ]);
         if (currentSongs != savedSongs) {
           await (await _songsCacheFile()).writeAsString(currentSongs);
         }
@@ -302,9 +252,7 @@ class AudioManager extends ChangeNotifier {
         print("Error querying songs: $e");
       }
 
-      await _retryUnknownSongsOnce();
-
-      // Generar o arreglar metadatos simulados para canciones viejas
+      // Generar metadatos locales para canciones que todavía no tienen registro.
       for (var song in songs) {
         final meta = simulatedMetadata[song.data];
         if (meta == null || _isUnknownArtist(meta['artist'] as String?)) {
@@ -329,13 +277,13 @@ class AudioManager extends ChangeNotifier {
         }
       }
 
-      await _repairMismatchedMetadataOnce();
-
       try {
         final registry = jsonEncode(simulatedMetadata);
         if (registry != savedRegistry) {
           final directory = await getApplicationDocumentsDirectory();
-          await File('${directory.path}/metadata_registry.json').writeAsString(registry);
+          await File(
+            '${directory.path}/metadata_registry.json',
+          ).writeAsString(registry);
         }
       } catch (e) {
         print("Error saving metadata registry: $e");
@@ -346,26 +294,24 @@ class AudioManager extends ChangeNotifier {
       _notifyLibraryChanged();
     }
 
-    // Solo buscar en segundo plano si hay canciones que nunca se han buscado
-    // (primera apertura, canciones nuevas o una sincronización que se cortó).
-    // Si ya se buscaron todas, abrir la app no hace ninguna petición de red.
-    if (songs.any((s) => _needsAutoCoverSync(s))) {
-      syncMissingCovers();
-    }
-
-    // Al final y con la lista ya en pantalla: preparar el reproductor puede
-    // tardar, y antes la dejaba vacía mientras tanto.
+    // Abrir la app nunca busca metadatos en internet ni reescribe archivos.
+    // Las portadas y correcciones solo se actualizan desde Configuración o
+    // cuando el usuario elige manualmente la información de una canción.
     await _restoreLastSong();
-    await _embedInfo();
   }
 
   /// Deja lista la última canción, solo al abrir la app (cola vacía).
   Future<void> _restoreLastSong() async {
-    if (queue.isNotEmpty || songs.isEmpty || audioPlayer.playing || _isPreviewingExternal) return;
+    if (queue.isNotEmpty ||
+        songs.isEmpty ||
+        audioPlayer.playing ||
+        _isPreviewingExternal)
+      return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final lastSongPath = prefs.getString('last_song_path');
-      if (lastSongPath == null || queue.isNotEmpty || _isPreviewingExternal) return;
+      if (lastSongPath == null || queue.isNotEmpty || _isPreviewingExternal)
+        return;
       // Mismo orden que la lista de Inicio, para que "siguiente" no brinque a
       // canciones al azar.
       final ordered = _songsByTitle();
@@ -378,13 +324,17 @@ class AudioManager extends ChangeNotifier {
 
   Future<void> saveMetadataRegistry() async {
     final docDir = await getApplicationDocumentsDirectory();
-    await File('${docDir.path}/metadata_registry.json').writeAsString(jsonEncode(simulatedMetadata));
+    await File(
+      '${docDir.path}/metadata_registry.json',
+    ).writeAsString(jsonEncode(simulatedMetadata));
   }
 
   /// Integra un registro restaurado desde un respaldo: lo del respaldo manda
   /// (tiene las portadas y artistas ya corregidos). Se fusiona en memoria,
   /// así una sincronización en curso no lo pisa al guardar.
-  Future<void> importMetadata(Map<String, Map<String, dynamic>> restored) async {
+  Future<void> importMetadata(
+    Map<String, Map<String, dynamic>> restored,
+  ) async {
     simulatedMetadata.addAll(restored);
     await saveMetadataRegistry();
     _notifyLibraryChanged();
@@ -440,14 +390,17 @@ class AudioManager extends ChangeNotifier {
 
   /// Artista que se muestra, en español cuando no se conoce.
   String displayArtist(SongModel song) {
-    final artist = simulatedMetadata[song.data]?['artist']?.toString() ?? song.artist;
+    final artist =
+        simulatedMetadata[song.data]?['artist']?.toString() ?? song.artist;
     return _isUnknownArtist(artist) ? 'Artista desconocido' : artist!;
   }
 
   /// Canciones en el mismo orden que la lista de Inicio.
   List<SongModel> _songsByTitle() {
-    final keyed = [for (final song in songs) (key: titleSortKey(displayTitle(song)), song: song)]
-      ..sort((a, b) => a.key.compareTo(b.key));
+    final keyed = [
+      for (final song in songs)
+        (key: titleSortKey(displayTitle(song)), song: song),
+    ]..sort((a, b) => a.key.compareTo(b.key));
     return [for (final item in keyed) item.song];
   }
 
@@ -472,20 +425,27 @@ class AudioManager extends ChangeNotifier {
     // este es en realidad el título en otro idioma; en ese caso el artista
     // no coincidirá y se exigirá además nombre de archivo o duración.
     final titleMatches = _looselyEquals(resultTitle, _normalizeForMatch(title));
-    final aliasMatches = !_isUnknownArtist(artist) && _looselyEquals(resultTitle, _normalizeForMatch(artist));
+    final aliasMatches =
+        !_isUnknownArtist(artist) &&
+        _looselyEquals(resultTitle, _normalizeForMatch(artist));
     if (!titleMatches && !aliasMatches) return false;
 
     // Si el artista guardado coincide, listo. Si no coincide no se descarta
     // todavía: a veces ese "artista" es en realidad el título en otro idioma
     // (p. ej. "AiAiA" con artista "アイ・アイ・ア"), así que se exige la
     // misma evidencia que cuando no hay artista.
-    if (!_isUnknownArtist(artist) && _looselyEquals(resultArtist, _normalizeForMatch(artist))) {
+    if (!_isUnknownArtist(artist) &&
+        _looselyEquals(resultArtist, _normalizeForMatch(artist))) {
       return true;
     }
-    final fileInfo = _normalizeForMatch('${song.data.split('/').last} ${song.title}');
-    if (resultArtist.length >= 2 && ' $fileInfo '.contains(' $resultArtist ')) return true;
+    final fileInfo = _normalizeForMatch(
+      '${song.data.split('/').last} ${song.title}',
+    );
+    if (resultArtist.length >= 2 && ' $fileInfo '.contains(' $resultArtist '))
+      return true;
 
-    if (resultSeconds == null || durationMs == null || durationMs <= 0) return false;
+    if (resultSeconds == null || durationMs == null || durationMs <= 0)
+      return false;
     return (resultSeconds - durationMs / 1000).abs() <= 3;
   }
 
@@ -513,7 +473,9 @@ class AudioManager extends ChangeNotifier {
       String? artworkUrl = meta?['artworkUrl']?.toString();
       final alreadySearched = meta?['coverSearched'] == true;
       // En automático no se corrigen artistas de canciones ya buscadas.
-      final needsArtistFix = _isUnknownArtist(meta?['artist'] as String?) && (manual || !alreadySearched);
+      final needsArtistFix =
+          _isUnknownArtist(meta?['artist'] as String?) &&
+          (manual || !alreadySearched);
 
       bool needsArtworkSync;
       if (artworkUrl == null) {
@@ -525,7 +487,8 @@ class AudioManager extends ChangeNotifier {
         final localFile = File(artworkUrl.replaceFirst('file://', ''));
         // Si no existe hay que buscarla. Si pesa menos de 40KB es casi seguro
         // baja resolución: solo se intenta mejorar a mano y una sola vez.
-        needsArtworkSync = !localFile.existsSync() ||
+        needsArtworkSync =
+            !localFile.existsSync() ||
             (manual && !alreadySearched && localFile.lengthSync() < 40000);
       } else {
         needsArtworkSync = false;
@@ -550,7 +513,10 @@ class AudioManager extends ChangeNotifier {
             print("Error reading ID3 directly: $e");
           }
           if (localBytes == null || localBytes.isEmpty) {
-            localBytes = await audioQuery.queryArtwork(song.id, ArtworkType.AUDIO);
+            localBytes = await audioQuery.queryArtwork(
+              song.id,
+              ArtworkType.AUDIO,
+            );
           }
           if (localBytes != null && localBytes.isNotEmpty) {
             hdArtworkBytes = localBytes;
@@ -586,11 +552,23 @@ class AudioManager extends ChangeNotifier {
           final maxResults = _isUnknownArtist(artist) ? 20 : 8;
           YtTrack? match;
           for (final query in queries) {
-            for (final search in [YtMusicClient.searchSongs, YtMusicClient.searchVideos]) {
+            for (final search in [
+              YtMusicClient.searchSongs,
+              YtMusicClient.searchVideos,
+            ]) {
               onlineSearches++;
               match = (await search(query))
                   .take(maxResults)
-                  .where((r) => _isReliableMatch(r.title, r.artist, r.seconds, song, title, artist))
+                  .where(
+                    (r) => _isReliableMatch(
+                      r.title,
+                      r.artist,
+                      r.seconds,
+                      song,
+                      title,
+                      artist,
+                    ),
+                  )
                   .firstOrNull;
               if (match != null) break;
             }
@@ -600,8 +578,12 @@ class AudioManager extends ChangeNotifier {
           if (match != null) {
             // Si el "artista" guardado resultó ser el título en otro idioma,
             // también es un artista falso: corregirlo, pero conservar el título.
-            final artistIsTitleAlias = !_isUnknownArtist(artist) &&
-                _looselyEquals(_normalizeForMatch(match.title), _normalizeForMatch(artist));
+            final artistIsTitleAlias =
+                !_isUnknownArtist(artist) &&
+                _looselyEquals(
+                  _normalizeForMatch(match.title),
+                  _normalizeForMatch(artist),
+                );
             if (needsArtistFix) {
               correctedArtist = match.artist;
               correctedTitle = match.title;
@@ -614,7 +596,9 @@ class AudioManager extends ChangeNotifier {
             if (hdArtworkBytes == null && artwork != null) {
               final res = await dio.get<List<int>>(
                 artwork,
-                options: dio_pkg.Options(responseType: dio_pkg.ResponseType.bytes),
+                options: dio_pkg.Options(
+                  responseType: dio_pkg.ResponseType.bytes,
+                ),
               );
 
               if (res.data != null) {
@@ -630,7 +614,8 @@ class AudioManager extends ChangeNotifier {
       }
 
       // Si falló la búsqueda (sin internet), que se reintente otro día.
-      if (hdArtworkBytes == null && correctedArtist == null) return !searchFailed;
+      if (hdArtworkBytes == null && correctedArtist == null)
+        return !searchFailed;
 
       simulatedMetadata[song.data] = simulatedMetadata[song.data] ?? {};
       final songMeta = simulatedMetadata[song.data]!;
@@ -645,7 +630,9 @@ class AudioManager extends ChangeNotifier {
 
       // 3. Guardar la portada físicamente (si se encontró una nueva)
       if (hdArtworkBytes != null) {
-        final safeTitle = (songMeta['title']?.toString() ?? song.data.split('/').last).replaceAll(RegExp(r'[\\/*?:"<>|]'), "");
+        final safeTitle =
+            (songMeta['title']?.toString() ?? song.data.split('/').last)
+                .replaceAll(RegExp(r'[\\/*?:"<>|]'), "");
         // El id evita que dos canciones con el mismo título compartan portada.
         final artFile = File('${coversDir.path}/${safeTitle}_${song.id}.jpg');
         await artFile.writeAsBytes(hdArtworkBytes);
@@ -697,7 +684,8 @@ class AudioManager extends ChangeNotifier {
         } catch (e) {
           print("Error sincronizando portada de ${song.title}: $e");
         }
-        if (!manual && onlineSearches > searchesBefore) await Future.delayed(const Duration(seconds: 2));
+        if (!manual && onlineSearches > searchesBefore)
+          await Future.delayed(const Duration(seconds: 2));
         if (!processed) continue;
 
         // Marcar como buscada (con o sin resultado) para no repetir la
@@ -707,10 +695,13 @@ class AudioManager extends ChangeNotifier {
         registryChanged = true;
         if (++processedSinceFlush >= 50) {
           processedSinceFlush = 0;
-          await File('${docDir.path}/metadata_registry.json').writeAsString(jsonEncode(simulatedMetadata));
+          await File(
+            '${docDir.path}/metadata_registry.json',
+          ).writeAsString(jsonEncode(simulatedMetadata));
         }
       }
     }
+
     // La automática va más despacio para no trabar la app mientras se usa.
     await Future.wait(List.generate(manual ? 3 : 1, (_) => worker()));
 
@@ -718,7 +709,9 @@ class AudioManager extends ChangeNotifier {
       final file = File('${docDir.path}/metadata_registry.json');
       await file.writeAsString(jsonEncode(simulatedMetadata));
       _notifyLibraryChanged();
-      print("Sincronización de portadas offline y actualización HD completada.");
+      print(
+        "Sincronización de portadas offline y actualización HD completada.",
+      );
     }
   }
 
@@ -807,11 +800,14 @@ class AudioManager extends ChangeNotifier {
   int get unprotectedSongs => _unprotected.length;
 
   bool _isOwnDownload(SongModel song) =>
-      song.data.contains('/AppRec/') && song.data.toLowerCase().endsWith('.m4a');
+      song.data.contains('/AppRec/') &&
+      song.data.toLowerCase().endsWith('.m4a');
 
   Future<void> _writeInfo(SongModel song, {int? id}) async {
     final meta = simulatedMetadata[song.data]!;
-    final cover = File(meta['artworkUrl'].toString().replaceFirst('file://', ''));
+    final cover = File(
+      meta['artworkUrl'].toString().replaceFirst('file://', ''),
+    );
     await AetherChannel.writeTags(
       song.data,
       id: id,
@@ -833,12 +829,15 @@ class AudioManager extends ChangeNotifier {
     try {
       for (final song in songs.toList()) {
         final meta = simulatedMetadata[song.data];
-        if (meta == null || meta['embedded'] == true || !_isOwnDownload(song)) continue;
+        if (meta == null || meta['embedded'] == true || !_isOwnDownload(song))
+          continue;
         if (_isUnknownArtist(meta['artist'] as String?)) continue;
-        if (!(meta['artworkUrl']?.toString().startsWith('file://') ?? false)) continue;
+        if (!(meta['artworkUrl']?.toString().startsWith('file://') ?? false))
+          continue;
         try {
           // Tras reinstalar, las que ya los traen no necesitan nada.
-          if (meta['infoEdited'] != true && await AetherChannel.hasTags(song.data)) {
+          if (meta['infoEdited'] != true &&
+              await AetherChannel.hasTags(song.data)) {
             meta['embedded'] = true;
           } else {
             await _writeInfo(song);
@@ -868,7 +867,10 @@ class AudioManager extends ChangeNotifier {
   Future<int?> protectSongs() async {
     final pending = _unprotected.toList();
     if (pending.isEmpty) return 0;
-    if (!await AetherChannel.requestWrite([for (final song in pending) song.id])) return null;
+    if (!await AetherChannel.requestWrite([
+      for (final song in pending) song.id,
+    ]))
+      return null;
 
     int saved = 0;
     final failed = <SongModel>[];
@@ -893,7 +895,8 @@ class AudioManager extends ChangeNotifier {
   /// Busca canciones para que el usuario elija cuál es.
   Future<List<YtTrack>> searchSongInfo(String query) async {
     final results = await YtMusicClient.searchSongs(query);
-    if (results.length < 5) results.addAll(await YtMusicClient.searchVideos(query));
+    if (results.length < 5)
+      results.addAll(await YtMusicClient.searchVideos(query));
     return results.take(20).toList();
   }
 
@@ -910,7 +913,9 @@ class AudioManager extends ChangeNotifier {
       final coversDir = Directory('${docDir.path}/covers');
       await coversDir.create(recursive: true);
       // Nombre nuevo cada vez: con el mismo se seguiría viendo la anterior.
-      final file = File('${coversDir.path}/${song.id}_${DateTime.now().millisecondsSinceEpoch}.jpg');
+      final file = File(
+        '${coversDir.path}/${song.id}_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      );
       await file.writeAsBytes(response.data!);
       coverUrl = 'file://${file.path}';
     }
@@ -1080,10 +1085,12 @@ class AudioManager extends ChangeNotifier {
       final uri = isLocalFile ? Uri.file(source) : Uri.parse(source);
       // just_audio_background exige que todo AudioSource tenga un MediaItem
       // como tag, o falla el assert al setearlo.
-      await audioPlayer.setAudioSource(AudioSource.uri(
-        uri,
-        tag: MediaItem(id: source, title: title, artist: artist),
-      ));
+      await audioPlayer.setAudioSource(
+        AudioSource.uri(
+          uri,
+          tag: MediaItem(id: source, title: title, artist: artist),
+        ),
+      );
       // Sin await: play() no termina hasta que acaba o se pausa el audio.
       audioPlayer.play();
     } catch (e) {
